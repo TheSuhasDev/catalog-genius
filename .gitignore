@@ -1,0 +1,22 @@
+# Environment files (do NOT exclude .env.example)
+.env
+.env.local
+.env.*.local
+!.env.example
+!**/.env.example
+
+# Dependencies & caches
+node_modules/
+__pycache__/
+*.py[cod]
+venv
+.venv
+
+# Data folders
+datasets/
+testset/
+
+# Build artifacts & logs
+dist/
+build/
+*.log
