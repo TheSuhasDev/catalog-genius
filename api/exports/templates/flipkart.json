@@ -1,0 +1,19 @@
+{
+  "id": "flipkart",
+  "name": "Flipkart Seller (Starter)",
+  "disclaimer": "Starter template. Check against the marketplace's current upload sheet before use.",
+  "columns": [
+    { "header": "Seller SKU Id", "source": "sku" },
+    { "header": "Product Title", "source": "en.title" },
+    { "header": "Brand", "source": "fact.brand" },
+    { "header": "Category", "source": "en.category" },
+    { "header": "Description", "source": "en.description" },
+    { "header": "Key Features", "source": "en.bullets_pipe" },
+    { "header": "Attributes", "source": "en.attributes_semi" },
+    { "header": "Search Keywords", "source": "en.tags" },
+    { "header": "Main Image URL", "source": "image.url" },
+    { "header": "Hindi Title", "source": "hi.title" },
+    { "header": "Kannada Title", "source": "kn.title" },
+    { "header": "Trust Verify URL", "source": "verifyUrl" }
+  ]
+}

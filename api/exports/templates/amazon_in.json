@@ -1,0 +1,20 @@
+{
+  "id": "amazon_in",
+  "name": "Amazon India (Starter)",
+  "disclaimer": "Starter template. Check against the marketplace's current upload sheet before use.",
+  "columns": [
+    { "header": "item_sku", "source": "sku" },
+    { "header": "item_name", "source": "en.title" },
+    { "header": "brand_name", "source": "fact.brand" },
+    { "header": "product_description", "source": "en.description" },
+    { "header": "bullet_point1", "source": "en.bullet.0" },
+    { "header": "bullet_point2", "source": "en.bullet.1" },
+    { "header": "bullet_point3", "source": "en.bullet.2" },
+    { "header": "bullet_point4", "source": "en.bullet.3" },
+    { "header": "generic_keywords", "source": "en.tags" },
+    { "header": "recommended_browse_nodes", "source": "en.category" },
+    { "header": "main_image_url", "source": "image.url" },
+    { "header": "provenance_label", "source": "image.label" },
+    { "header": "trust_verify_url", "source": "verifyUrl" }
+  ]
+}

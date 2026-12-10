@@ -208,11 +208,27 @@ export default function FactsTable({
   const presentKeys = new Set(
     facts.filter((f) => f.status !== "missing" && f.value).map((f) => f.key)
   );
-  const suggestions = (
+  const askBackFacts = facts
+    .filter((f) => f.status === "missing" || f.status === "conflicted")
+    .map((f) => ({
+      key: f.key,
+      label: `${f.key.replace(/_/g, " ")} (${f.status})`,
+      placeholder: `Enter ${f.key.replace(/_/g, " ")}...`,
+      isConflict: f.status === "conflicted",
+    }));
+
+  const rawSuggestions = (
     Array.isArray(product?.missingDetailSuggestions) && product.missingDetailSuggestions.length > 0
       ? product.missingDetailSuggestions
       : DEFAULT_CHIPS
   ).filter((c) => !presentKeys.has(c.key));
+
+  const seenChipKeys = new Set();
+  const suggestions = [...askBackFacts, ...rawSuggestions].filter((c) => {
+    if (seenChipKeys.has(c.key)) return false;
+    seenChipKeys.add(c.key);
+    return true;
+  });
 
   const [activeChip, setActiveChip] = useState(null);
   const [chipVal, setChipVal] = useState("");
@@ -289,7 +305,7 @@ export default function FactsTable({
       {(product?.insufficientFacts || suggestions.length > 0) && (
         <div className="detail-chips-box">
           <div className="detail-chips-label">
-            Add details to improve this listing:
+            Ask-back &amp; missing details (click to fill and update listing):
           </div>
           <div className="detail-chips-row">
             {suggestions.map((chip) => (

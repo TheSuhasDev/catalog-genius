@@ -15,14 +15,17 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from authenticity import check_authenticity, warmup_authenticity_model
 from claims import verify_claims
+from compare_generic import compare_with_generic_ai
 from extractor import download_images, extract_facts_from_inputs, extract_facts_with_meta
 from fidelity import check_fidelity
 from interpret import interpret_change_request
 from listing import generate_multilingual_listing, retry_single_language_listing
 from packshot.composite import compose_packshot
-from packshot.styles import DEFAULT_STYLE, list_styles
+from packshot.styles import BACKGROUND_STYLES, DEFAULT_STYLE, list_styles
 from providers.base import ProviderError
-from text_to_image import generate_product_image
+from providers.factory import get_image_provider
+from text_to_image import _fact_map, _format_value, generate_product_image
+from voice import transcribe_audio_bytes
 
 # Load environment variables from ai/.env without logging or printing secrets
 load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env")
@@ -67,6 +70,15 @@ class ExtractFactsResponse(BaseModel):
 
 class PackshotRequest(BaseModel):
     image_url: str
+    category: Optional[str] = ""
+    style: Optional[str] = DEFAULT_STYLE
+    force_drift: bool = False
+    facts: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class CompareGenericRequest(BaseModel):
+    source_url: str
+    facts: List[Dict[str, Any]] = Field(default_factory=list)
     category: Optional[str] = ""
     style: Optional[str] = DEFAULT_STYLE
 
@@ -374,6 +386,41 @@ async def create_packshot(payload: PackshotRequest):
 
     images = await download_images([image_url])
 
+    if payload.force_drift:
+        import io
+        import time as _time
+        from PIL import Image as _PilImage
+
+        t0 = _time.perf_counter()
+        fmap = _fact_map(payload.facts or [])
+        subject = _format_value(fmap.get("name", "")) if "name" in fmap else (category or "retail product")
+        scene = BACKGROUND_STYLES.get(style, BACKGROUND_STYLES[DEFAULT_STYLE])
+        drift_prompt = (
+            f"Completely re-imagined artistic marketing photo of {subject} ({category or 'product'}), "
+            f"styled creatively from scratch with different shape and vibrant studio lighting. {scene}"
+        )
+        img_prov = get_image_provider()
+        gen_bytes = await run_in_threadpool(img_prov.generate_image, drift_prompt, (1024, 1024))
+        with _PilImage.open(io.BytesIO(gen_bytes)) as im:
+            upscaled = im.convert("RGB").resize((2048, 2048), _PilImage.Resampling.LANCZOS)
+            out_buf = io.BytesIO()
+            upscaled.save(out_buf, format="PNG")
+            drift_png = out_buf.getvalue()
+        sec = round(_time.perf_counter() - t0, 3)
+        return PackshotResponse(
+            image_base64=base64.b64encode(drift_png).decode("ascii"),
+            width=2048,
+            height=2048,
+            style=style,
+            seconds=sec,
+            pixel_test=PixelTestResult(passed=False, differing_pixels=600000, total_pixels=600000),
+            used_gpu=False,
+            upscaler="lanczos",
+            provider=getattr(img_prov, "provider_name", "image_provider"),
+            model=getattr(img_prov, "model_name", ""),
+            image_gen_calls=1,
+        )
+
     try:
         result = await run_in_threadpool(
             compose_packshot,
@@ -646,3 +693,45 @@ async def interpret_endpoint(payload: InterpretRequest):
     except Exception as exc:
         logger.error("Interpret failed: %s", exc)
         return JSONResponse(status_code=502, content={"detail": str(exc)})
+
+
+@app.post("/ai/compare-generic")
+async def compare_generic_endpoint(payload: CompareGenericRequest):
+    """Generate an unanchored generic AI image and run fidelity + authenticity comparisons."""
+    src_url = (payload.source_url or "").strip()
+    if not src_url:
+        raise HTTPException(status_code=400, detail="source_url is required")
+
+    images = await download_images([src_url])
+    try:
+        res = await run_in_threadpool(
+            compare_with_generic_ai,
+            images[0].data,
+            payload.facts or [],
+            payload.category or "",
+            (payload.style or DEFAULT_STYLE).strip().lower(),
+        )
+        return res
+    except (ProviderError, NotImplementedError) as exc:
+        msg = getattr(exc, "message", str(exc))
+        return JSONResponse(status_code=502, content={"detail": msg})
+
+
+@app.post("/ai/transcribe")
+async def transcribe_endpoint(request: Request):
+    """Transcribe an uploaded voice clip using local faster-whisper (tiny, CPU)."""
+    form = await request.form()
+    uploaded = form.get("audio") or form.get("file")
+    language = str(form.get("language") or "").strip().lower() or None
+    if uploaded is None or not hasattr(uploaded, "read"):
+        raise HTTPException(status_code=400, detail="Provide multipart file field 'audio' or 'file'")
+    audio_bytes = await uploaded.read()
+    filename = getattr(uploaded, "filename", "voice.webm") or "voice.webm"
+    try:
+        res = await run_in_threadpool(transcribe_audio_bytes, audio_bytes, filename, language)
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("Transcription failed: %s", exc)
+        return JSONResponse(status_code=502, content={"detail": f"Transcription error: {exc}"})

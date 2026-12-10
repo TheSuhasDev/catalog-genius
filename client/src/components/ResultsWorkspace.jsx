@@ -34,6 +34,9 @@ export default function ResultsWorkspace({
   onRegenerateListing,
   onRegenerateImage,
   onRerunFidelity,
+  onCompareGeneric,
+  onGenerateVariants,
+  onSelectVariant,
   onApprove,
   onRefine,
   onRetryLanguage,
@@ -52,9 +55,12 @@ export default function ResultsWorkspace({
       ? { url: product.inputImages[0], label: "original", role: "input" }
       : null);
   const outputImages = images.filter(
-    (img) => img.role === "packshot" || img.role === "generated"
+    (img) => img.role === "packshot" || img.role === "generated" || img.role === "packshot_variant"
   );
-  const outputImage = outputImages[0] || null;
+  const outputImage =
+    images.find((img) => img.role === "packshot" || img.role === "generated") ||
+    outputImages[0] ||
+    null;
   const listings = Array.isArray(product?.listings) ? product.listings : [];
   const enDoc = listings.find((l) => l.lang === "en");
   const claims = Array.from(
@@ -208,11 +214,16 @@ export default function ResultsWorkspace({
             <ImagePanel
               inputImage={inputImage}
               outputImage={outputImage}
+              variantImages={outputImages}
+              genericComparison={product?.genericComparison || null}
               approved={Boolean(product?.imageApproved || product?.approved)}
               refinementCount={Number(product?.refinementCount || 0)}
               maxRefinements={Number(product?.maxRefinements || 3)}
               onRegenerateImage={onRegenerateImage}
               onRerunFidelity={onRerunFidelity}
+              onCompareGeneric={onCompareGeneric}
+              onGenerateVariants={onGenerateVariants}
+              onSelectVariant={onSelectVariant}
               onApprove={onApprove}
               onRefine={onRefine}
               regenerating={regeneratingImage}

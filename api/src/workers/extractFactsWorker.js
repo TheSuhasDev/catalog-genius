@@ -112,7 +112,7 @@ async function updateJobState(jobId, bullJob, fields) {
   }
 }
 
-async function runAuthenticityForImage(imageUrl) {
+export async function runAuthenticityForImage(imageUrl) {
   try {
     const authResp = await callAiEndpoint("/ai/authenticity", { image_url: imageUrl });
     let heatmapUrl = null;
@@ -143,7 +143,7 @@ function extractUsageCounts(usageObj) {
   return { calls: 1, inputTokens, outputTokens };
 }
 
-export async function runImageBranch({ productId, imageUrls, facts, category, style = "studio_white", onStep }) {
+export async function runImageBranch({ productId, imageUrls, facts, category, style = "studio_white", forceDrift = false, onStep }) {
   const t0 = Date.now();
   let gpuSeconds = 0;
   let imageGenCalls = 0;
@@ -155,6 +155,8 @@ export async function runImageBranch({ productId, imageUrls, facts, category, st
         image_url: imageUrls[0],
         category,
         style,
+        force_drift: Boolean(forceDrift),
+        facts,
       });
       gpuSeconds += Number(packshot?.seconds || 0);
       imageGenCalls += Number(packshot?.image_gen_calls ?? 1);
@@ -178,6 +180,8 @@ export async function runImageBranch({ productId, imageUrls, facts, category, st
           image_url: imageUrls[0],
           category,
           style: retryStyles[retryIdx],
+          force_drift: Boolean(forceDrift),
+          facts,
         });
         gpuSeconds += Number(packshot?.seconds || 0);
         imageGenCalls += Number(packshot?.image_gen_calls ?? 1);
@@ -374,7 +378,14 @@ async function runTextBranch({ productId, facts }) {
 }
 
 export async function processExtractFacts(bullJob) {
-  const { productId, jobId, imageUrls = [], description = "", category = "" } = bullJob.data;
+  const {
+    productId,
+    jobId,
+    imageUrls = [],
+    description = "",
+    category = "",
+    forceDriftTest = false,
+  } = bullJob.data;
   const totalStart = Date.now();
 
   let factsSeconds = 0;
@@ -468,6 +479,7 @@ export async function processExtractFacts(bullJob) {
         imageUrls,
         facts,
         category: resolvedCategory,
+        forceDrift: Boolean(forceDriftTest || env.FORCE_DRIFT_TEST),
         onStep: setStep,
       });
       if (imgRes.ok && imgRes.imageDoc) {

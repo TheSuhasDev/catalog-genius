@@ -1,0 +1,19 @@
+{
+  "id": "meesho",
+  "name": "Meesho Catalog (Starter)",
+  "disclaimer": "Starter template. Check against the marketplace's current upload sheet before use.",
+  "columns": [
+    { "header": "SKU ID", "source": "sku" },
+    { "header": "Product Name", "source": "en.title" },
+    { "header": "Category", "source": "en.category" },
+    { "header": "Color", "source": "fact.colours" },
+    { "header": "Material", "source": "fact.material" },
+    { "header": "Weight / Size", "source": "fact.size_weight_quantity" },
+    { "header": "Description", "source": "en.description" },
+    { "header": "Highlights", "source": "en.bullets_pipe" },
+    { "header": "Tags", "source": "en.tags" },
+    { "header": "Image 1 URL", "source": "image.url" },
+    { "header": "Image Authenticity Label", "source": "image.label" },
+    { "header": "Verification Link", "source": "verifyUrl" }
+  ]
+}

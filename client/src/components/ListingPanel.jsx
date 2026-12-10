@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import VoiceInputButton from "./VoiceInputButton.jsx";
 
 const LANG_TABS = [
   { code: "en", label: "English", fontClass: "" },
@@ -238,6 +239,12 @@ export default function ListingPanel({
               onChange={(e) => setChangeText(e.target.value)}
               disabled={refining}
               aria-label="Request listing change"
+            />
+            <VoiceInputButton
+              onTranscript={(spoken) =>
+                setChangeText((prev) => (prev ? `${prev} ${spoken}` : spoken))
+              }
+              disabled={refining}
             />
             <button
               type="submit"

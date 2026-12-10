@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Router } from "express";
 import mongoose from "mongoose";
 import { Product } from "../models/Product.js";
@@ -13,15 +16,138 @@ import { checkQuota, recordQuotaUsage } from "../middleware/auth.js";
 import { verifyTrustCardSignature } from "../utils/trustCardSigning.js";
 import {
   createSignedTrustCard,
+  runAuthenticityForImage,
   runImageBranch,
 } from "../workers/extractFactsWorker.js";
 import {
+  buildBatchCsvExport,
   buildShopifyCsvExport,
   buildStandardCsvExport,
+  buildTemplateCsvExport,
   buildWooCommerceCsvExport,
 } from "../utils/exportCsv.js";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const TEMPLATES_DIR = path.resolve(__dirname, "../../exports/templates");
+
+function loadExportTemplates() {
+  if (!fs.existsSync(TEMPLATES_DIR)) return [];
+  return fs
+    .readdirSync(TEMPLATES_DIR)
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(TEMPLATES_DIR, f), "utf8"));
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
 const router = Router();
+
+router.get("/export-templates", (_req, res) => {
+  return res.json({ templates: loadExportTemplates() });
+});
+
+router.post("/batch", async (req, res, next) => {
+  try {
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    const items = rawItems
+      .map((item) => ({
+        description: String(item?.description || "").trim(),
+        category: String(item?.category || "").trim(),
+      }))
+      .filter((item) => item.description.length > 0);
+
+    if (items.length === 0) {
+      return res.status(400).json({ error: "Provide 1 to 10 non-empty SKU descriptions" });
+    }
+    if (items.length > 10) {
+      return res.status(400).json({ error: "Batch mode supports up to 10 SKUs at once" });
+    }
+
+    const batchId = `batch-${Date.now()}`;
+    const userId = req.user?.email || "anonymous";
+    const queued = [];
+
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const product = await Product.create({
+        userId,
+        category: item.category,
+        inputImages: [],
+        description: item.description,
+        facts: [],
+        batchId,
+        status: "pending",
+      });
+      const jobRecord = await Job.create({
+        productId: product._id,
+        type: "extract-facts",
+        status: "queued",
+        stage: "queued",
+        progress: 0,
+        timings: {},
+        error: null,
+      });
+      await extractFactsQueue.add("extract-facts", {
+        productId: product._id.toString(),
+        jobId: jobRecord._id.toString(),
+        imageUrls: [],
+        description: item.description,
+        category: item.category,
+      });
+      queued.push({
+        index: i + 1,
+        productId: product._id.toString(),
+        jobId: jobRecord._id.toString(),
+        description: item.description,
+      });
+    }
+
+    return res.status(201).json({ batchId, items: queued });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get("/batch-export", async (req, res, next) => {
+  try {
+    const idsParam = String(req.query?.ids || "").trim();
+    const ids = idsParam
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => mongoose.isValidObjectId(s))
+      .slice(0, 10);
+    if (ids.length === 0) {
+      return res.status(400).json({ error: "Provide valid comma-separated product ids" });
+    }
+    const products = await Product.find({ _id: { $in: ids } }).lean();
+    const entries = await Promise.all(
+      products.map(async (p) => {
+        const [listings, images, card] = await Promise.all([
+          Listing.find({ productId: p._id }).lean(),
+          Image.find({ productId: p._id }).lean(),
+          TrustCard.findOne({ productId: p._id }).sort({ createdAt: -1 }).lean(),
+        ]);
+        return {
+          product: p,
+          listings,
+          images,
+          verifyUrl: card?.publicId ? `${env.PUBLIC_BASE_URL}/verify/${card.publicId}` : "",
+        };
+      })
+    );
+    const csv = buildBatchCsvExport(entries);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="catalog-genius-batch.csv"');
+    return res.status(200).send(csv);
+  } catch (err) {
+    return next(err);
+  }
+});
 
 router.get("/", async (req, res, next) => {
   try {
@@ -114,12 +240,18 @@ router.post("/", uploadProductImages, async (req, res, next) => {
       error: null,
     });
 
+    const forceDriftTest =
+      String(req.body?.forceDriftTest || "").toLowerCase() === "true" ||
+      req.body?.forceDriftTest === "1" ||
+      env.FORCE_DRIFT_TEST;
+
     await extractFactsQueue.add("extract-facts", {
       productId: product._id.toString(),
       jobId: jobRecord._id.toString(),
       imageUrls: inputImages,
       description,
       category,
+      forceDriftTest,
     });
 
     await recordQuotaUsage(req.user, "listings");
@@ -137,11 +269,12 @@ router.get("/:id/export", async (req, res, next) => {
   try {
     const { id } = req.params;
     const target = String(req.query?.target || "csv").trim().toLowerCase();
+    const templateId = String(req.query?.template || "").trim();
 
-    if (target !== "csv" && target !== "shopify" && target !== "woocommerce") {
+    if (target !== "csv" && target !== "shopify" && target !== "woocommerce" && target !== "template") {
       return res
         .status(400)
-        .json({ error: "Invalid export target. Use target=csv, target=woocommerce, or target=shopify" });
+        .json({ error: "Invalid export target. Use target=csv, target=woocommerce, target=shopify, or target=template" });
     }
     if (!mongoose.isValidObjectId(id)) {
       return res.status(400).json({ error: "Invalid product id" });
@@ -152,23 +285,42 @@ router.get("/:id/export", async (req, res, next) => {
       return res.status(404).json({ error: "Product not found" });
     }
 
-    const [listings, images] = await Promise.all([
+    const [listings, images, latestCard] = await Promise.all([
       Listing.find({ productId: id }).lean(),
       Image.find({ productId: id }).sort({ createdAt: 1 }).lean(),
+      TrustCard.findOne({ productId: id }).sort({ createdAt: -1 }).lean(),
     ]);
 
     if (!listings || listings.length === 0) {
       return res.status(404).json({ error: "No listings found for this product" });
     }
 
-    const csvContent =
-      target === "shopify"
-        ? buildShopifyCsvExport({ product, listings, images })
-        : target === "woocommerce"
-          ? buildWooCommerceCsvExport({ product, listings, images })
-          : buildStandardCsvExport({ product, listings, images });
+    let csvContent = "";
+    let filenameSuffix = target;
+    if (target === "template") {
+      const templates = loadExportTemplates();
+      const chosen = templates.find((t) => t.id === templateId);
+      if (!chosen) {
+        return res.status(400).json({ error: `Unknown export template '${templateId}'` });
+      }
+      csvContent = buildTemplateCsvExport({
+        template: chosen,
+        product,
+        listings,
+        images,
+        verifyUrl: latestCard?.publicId ? `${env.PUBLIC_BASE_URL}/verify/${latestCard.publicId}` : "",
+      });
+      filenameSuffix = chosen.id;
+    } else {
+      csvContent =
+        target === "shopify"
+          ? buildShopifyCsvExport({ product, listings, images })
+          : target === "woocommerce"
+            ? buildWooCommerceCsvExport({ product, listings, images })
+            : buildStandardCsvExport({ product, listings, images });
+    }
 
-    const filename = `catalog-genius-${id}-${target}.csv`;
+    const filename = `catalog-genius-${id}-${filenameSuffix}.csv`;
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     return res.status(200).send(csvContent);
@@ -742,6 +894,160 @@ router.post("/:id/refine", async (req, res, next) => {
       refinementCount: product.refinementCount,
       maxRefinements: maxRounds,
     });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/:id/compare-generic", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ error: "Invalid product id" });
+    }
+    const product = await Product.findById(id);
+    if (!product) {
+      return res.status(404).json({ error: "Product not found" });
+    }
+    if (!Array.isArray(product.inputImages) || product.inputImages.length === 0) {
+      return res.status(400).json({ error: "Generic AI photo comparison requires an uploaded product photo" });
+    }
+    if (product.genericComparison && product.genericComparison.genericUrl && !req.body?.force) {
+      return res.json({ genericComparison: product.genericComparison, cached: true });
+    }
+
+    const aiResp = await fetch(`${env.AI_SERVICE_URL}/ai/compare-generic`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "ngrok-skip-browser-warning": "true",
+      },
+      body: JSON.stringify({
+        source_url: product.inputImages[0],
+        facts: product.facts || [],
+        category: product.category || "",
+        style: "studio_white",
+      }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    const comp = await aiResp.json().catch(() => null);
+    if (!aiResp.ok || !comp?.generic_image_base64) {
+      return res.status(502).json({ error: comp?.detail || "Generic AI comparison failed" });
+    }
+
+    const genBuf = Buffer.from(comp.generic_image_base64, "base64");
+    const genericUrl = await uploadImageBuffer(genBuf, "catalog-genius/compare-generic");
+    let heatmapUrl = null;
+    if (comp.authenticity?.heatmap_base64) {
+      const hBuf = Buffer.from(comp.authenticity.heatmap_base64, "base64");
+      heatmapUrl = await uploadImageBuffer(hBuf, "catalog-genius/heatmaps");
+    }
+
+    const authClean = comp.authenticity
+      ? {
+          score: comp.authenticity.score ?? null,
+          verdict: comp.authenticity.verdict || "inconclusive",
+          reasons: comp.authenticity.reasons || [],
+          exif: comp.authenticity.exif || null,
+          heatmapUrl,
+          seconds: comp.authenticity.seconds ?? null,
+        }
+      : null;
+
+    product.genericComparison = {
+      genericUrl,
+      label: comp.label || "ai-generated",
+      fidelity: comp.fidelity || null,
+      authenticity: authClean,
+      provider: comp.provider || "",
+      model: comp.model || "",
+      seconds: comp.seconds || 0,
+      createdAt: new Date().toISOString(),
+    };
+    await product.save();
+
+    return res.json({ genericComparison: product.genericComparison, cached: false });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/:id/variants", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ error: "Invalid product id" });
+    }
+    const product = await Product.findById(id).lean();
+    if (!product) {
+      return res.status(404).json({ error: "Product not found" });
+    }
+
+    const existingImages = await Image.find({
+      productId: id,
+      role: { $in: ["packshot", "packshot_variant", "generated"] },
+    }).lean();
+    const existingStyles = new Set(existingImages.map((im) => im.style || "studio_white"));
+    const targetStyles = ["studio_white", "wooden_table", "marble_counter"];
+
+    const created = [];
+    for (const style of targetStyles) {
+      if (existingStyles.has(style)) continue;
+      const imgRes = await runImageBranch({
+        productId: id,
+        imageUrls: product.inputImages || [],
+        facts: product.facts || [],
+        category: product.category || "",
+        style,
+      });
+      if (imgRes.ok && imgRes.imageDoc) {
+        const saved = await Image.create({
+          ...imgRes.imageDoc,
+          role: product.inputImages?.length ? "packshot_variant" : "packshot_variant",
+          style,
+        });
+        await createSignedTrustCard({ productId: id, imageDoc: saved });
+        created.push(saved);
+      }
+    }
+
+    const allImages = await Image.find({ productId: id }).sort({ createdAt: 1 }).lean();
+    const cards = await TrustCard.find({ productId: id }).sort({ createdAt: 1 }).lean();
+    return res.json({
+      createdCount: created.length,
+      images: allImages,
+      trustCards: cards.map((c) => ({
+        ...c,
+        signatureValid: verifyTrustCardSignature(c),
+        verifyUrl: `${env.PUBLIC_BASE_URL}/verify/${c.publicId}`,
+      })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/:id/variants/:imageId/select", async (req, res, next) => {
+  try {
+    const { id, imageId } = req.params;
+    if (!mongoose.isValidObjectId(id) || !mongoose.isValidObjectId(imageId)) {
+      return res.status(400).json({ error: "Invalid product or image id" });
+    }
+    const target = await Image.findOne({ _id: imageId, productId: id });
+    if (!target) {
+      return res.status(404).json({ error: "Variant image not found" });
+    }
+    const product = await Product.findById(id).lean();
+    const activeRole = product?.inputImages?.length ? "packshot" : "generated";
+
+    await Image.updateMany(
+      { productId: id, role: activeRole, _id: { $ne: imageId } },
+      { $set: { role: "packshot_variant" } }
+    );
+    target.role = activeRole;
+    await target.save();
+
+    return res.json({ selectedImage: target });
   } catch (err) {
     return next(err);
   }

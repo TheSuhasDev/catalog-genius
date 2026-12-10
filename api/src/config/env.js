@@ -30,4 +30,5 @@ export const env = {
   AUTH_SECRET: process.env.AUTH_SECRET || "catalog-genius-dev-auth-secret",
   QUOTA_LISTINGS_PER_MONTH: Number(process.env.QUOTA_LISTINGS_PER_MONTH) || 5,
   QUOTA_CHECKS_PER_MONTH: Number(process.env.QUOTA_CHECKS_PER_MONTH) || 10,
+  FORCE_DRIFT_TEST: String(process.env.FORCE_DRIFT_TEST || "0") === "1",
 };

@@ -8,11 +8,13 @@ const MAX_SIZE_BYTES = 8 * 1024 * 1024;
 export default function ListingUploadForm({
   images,
   description,
+  forceDriftTest = false,
   isSubmitting,
   disabled,
   onAddImages,
   onRemoveImage,
   onDescriptionChange,
+  onToggleForceDrift,
   onSubmit,
 }) {
   const inputRef = useRef(null);
@@ -88,7 +90,15 @@ export default function ListingUploadForm({
                     {item.file.name}
                   </span>
                   <span className="thumb-size">{formatBytes(item.file.size)}</span>
+                  {item.width > 0 && (
+                    <span className="thumb-size">{item.width}×{item.height} px</span>
+                  )}
                 </div>
+                {Array.isArray(item.tips) && item.tips.length > 0 && (
+                  <div className="thumb-tips" title={item.tips.join(" ")}>
+                    {item.tips[0]}
+                  </div>
+                )}
                 <button
                   type="button"
                   className="thumb-remove"
@@ -154,7 +164,18 @@ export default function ListingUploadForm({
         </p>
       )}
 
-      <div className="form-actions">
+      <div className="form-actions form-actions-between">
+        {onToggleForceDrift && (
+          <label className="drift-toggle-label" title="Demonstrate fidelity gate catching shape/colour drift with 2 retries">
+            <input
+              type="checkbox"
+              checked={forceDriftTest}
+              onChange={(e) => onToggleForceDrift(e.target.checked)}
+              disabled={disabled || isSubmitting}
+            />
+            <span>Demo: Force-drift fidelity test mode</span>
+          </label>
+        )}
         <button type="submit" className="btn btn-primary" disabled={!canSubmit}>
           {isSubmitting ? "Creating listing..." : "Create"}
         </button>

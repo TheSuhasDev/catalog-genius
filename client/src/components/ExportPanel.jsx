@@ -1,14 +1,41 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import JSZip from "jszip";
 import { toPng } from "html-to-image";
-import { getExportUrl } from "../api.js";
+import { getExportTemplates, getExportUrl } from "../api.js";
 
 export default function ExportPanel({ product, trustCardRefs }) {
   const [zipping, setZipping] = useState(false);
   const [zipError, setZipError] = useState("");
+  const [templates, setTemplates] = useState([]);
+
+  useEffect(() => {
+    getExportTemplates()
+      .then((res) => setTemplates(res?.templates || []))
+      .catch(() => {});
+  }, []);
 
   const listings = Array.isArray(product?.listings) ? product.listings : [];
   const hasListings = listings.length > 0;
+  const enDoc = listings.find((l) => l.lang === "en") || listings[0];
+  const trustCards = Array.isArray(product?.trustCards) ? product.trustCards : [];
+  const primaryVerifyUrl =
+    trustCards[0]?.verifyUrl ||
+    (trustCards[0]?.publicId && typeof window !== "undefined"
+      ? `${window.location.origin}/verify/${trustCards[0].publicId}`
+      : "");
+
+  const whatsappText = enDoc
+    ? [
+        enDoc.title,
+        ...(Array.isArray(enDoc.bullets) ? enDoc.bullets.slice(0, 3).map((b) => `• ${b}`) : []),
+        primaryVerifyUrl ? `Verify Trust Card: ${primaryVerifyUrl}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : "";
+  const whatsappHref = whatsappText
+    ? `https://wa.me/?text=${encodeURIComponent(whatsappText)}`
+    : undefined;
   const disabledReason = "Disabled because no listing has been generated for this product yet.";
 
   async function handleDownloadPackZip() {
@@ -152,7 +179,47 @@ export default function ExportPanel({ product, trustCardRefs }) {
         >
           {zipping ? "Building ZIP..." : "Download listing pack (zip)"}
         </button>
+
+        {whatsappHref && (
+          <a
+            href={whatsappHref}
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-secondary"
+            title="Share listing title, key bullets, and public verify link on WhatsApp"
+          >
+            Share on WhatsApp
+          </a>
+        )}
       </div>
+
+      {templates.length > 0 && (
+        <div className="templates-box">
+          <div className="templates-head">
+            <strong>Marketplace presets</strong>
+            <span className="muted-line">
+              Starter template. Check against the marketplace&apos;s current upload sheet before use.
+            </span>
+          </div>
+          <div className="export-grid">
+            {templates.map((tpl) => (
+              <a
+                key={tpl.id}
+                href={hasListings ? getExportUrl(product._id, "template", tpl.id) : undefined}
+                download={`catalog-genius-${product._id}-${tpl.id}.csv`}
+                className={`btn btn-secondary btn-sm ${!hasListings ? "btn-disabled" : ""}`}
+                aria-disabled={!hasListings}
+                title={tpl.disclaimer || "Starter template"}
+                onClick={(e) => {
+                  if (!hasListings) e.preventDefault();
+                }}
+              >
+                {tpl.name}
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
 
       {!hasListings && <p className="muted-line" style={{ marginTop: "0.65rem" }}>{disabledReason}</p>}
       {zipError && <p className="row-error">{zipError}</p>}

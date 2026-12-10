@@ -42,6 +42,8 @@ const productSchema = new mongoose.Schema(
     imageApproved: { type: Boolean, default: false },
     listingApproved: { type: Boolean, default: false },
     approved: { type: Boolean, default: false },
+    genericComparison: { type: mongoose.Schema.Types.Mixed, default: null },
+    batchId: { type: String, default: "", index: true },
     status: {
       type: String,
       enum: ["pending", "processing", "completed", "partial", "failed"],

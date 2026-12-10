@@ -31,6 +31,11 @@ nvidia-cudnn-cu12
 # Optional background upscaler (falls back to Lanczos if unavailable or incompatible with torchvision):
 # realesrgan>=0.3.0
 
+# Optional local speech transcription (install with --no-deps to preserve onnxruntime-gpu):
+# faster-whisper>=1.2.0
+# ctranslate2>=4.0.0
+# av>=11.0.0
+
 # Optional CPU OCR (service logs a warning and continues without OCR if unavailable)
 # paddlepaddle>=2.6.0
 # paddleocr>=2.7.0

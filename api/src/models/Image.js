@@ -10,7 +10,7 @@ const imageSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ["input", "packshot", "generated"],
+      enum: ["input", "packshot", "packshot_variant", "generated"],
       required: true,
     },
     url: { type: String, required: true },

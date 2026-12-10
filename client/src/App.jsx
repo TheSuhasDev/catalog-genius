@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  compareGenericAi,
   createProduct,
   deleteMyData,
+  generateImageVariants,
   getAuthMe,
   getJob,
   getProduct,
@@ -12,13 +14,16 @@ import {
   regenerateProductListing,
   rerunFidelity,
   retryListingLanguage,
+  selectImageVariant,
   setStoredToken,
   updateProductFact,
 } from "./api.js";
+import { analyzePhotoQuality } from "./utils/photoPrecheck.js";
 import ListingUploadForm from "./components/ListingUploadForm.jsx";
 import JobProgress from "./components/JobProgress.jsx";
 import ResultsWorkspace from "./components/ResultsWorkspace.jsx";
 import MyListingsPage from "./components/MyListingsPage.jsx";
+import BatchPage from "./components/BatchPage.jsx";
 import CheckImagePage from "./components/CheckImagePage.jsx";
 import VerifyPage from "./components/VerifyPage.jsx";
 import CostPanel from "./components/CostPanel.jsx";
@@ -32,6 +37,7 @@ export default function App() {
   );
   const [images, setImages] = useState([]);
   const [description, setDescription] = useState("");
+  const [forceDriftTest, setForceDriftTest] = useState(false);
   const [phase, setPhase] = useState("idle"); // idle | submitting | polling | ready | error
   const [jobId, setJobId] = useState(null);
   const [productId, setProductId] = useState(null);
@@ -72,6 +78,7 @@ export default function App() {
 
   const isCheckRoute = pathname === "/check";
   const isMyListingsRoute = pathname === "/my-listings";
+  const isBatchRoute = pathname === "/batch";
 
   useEffect(() => {
     return () => {
@@ -155,13 +162,28 @@ export default function App() {
     };
   }, [phase, jobId, productId]);
 
-  function handleAddImages(newFiles) {
+  async function handleAddImages(newFiles) {
     const items = newFiles.map((file) => ({
       id: `${file.name}-${file.size}-${crypto.randomUUID()}`,
       file,
       previewUrl: URL.createObjectURL(file),
+      width: 0,
+      height: 0,
+      tips: [],
     }));
     setImages((prev) => [...prev, ...items]);
+
+    for (const item of items) {
+      analyzePhotoQuality(item.file).then((meta) => {
+        setImages((prev) =>
+          prev.map((x) =>
+            x.id === item.id
+              ? { ...x, width: meta.width, height: meta.height, tips: meta.tips }
+              : x
+          )
+        );
+      });
+    }
   }
 
   function handleRemoveImage(id) {
@@ -186,6 +208,7 @@ export default function App() {
       const result = await createProduct({
         files: images.map((item) => item.file),
         description,
+        forceDriftTest,
       });
       setProductId(result.productId);
       setJobId(result.jobId);
@@ -281,6 +304,27 @@ export default function App() {
     return res;
   }
 
+  async function handleCompareGeneric() {
+    if (!productId) return;
+    await compareGenericAi(productId);
+    const refreshed = await getProduct(productId);
+    setProduct(refreshed);
+  }
+
+  async function handleGenerateVariants() {
+    if (!productId) return;
+    await generateImageVariants(productId);
+    const refreshed = await getProduct(productId);
+    setProduct(refreshed);
+  }
+
+  async function handleSelectVariant(imageId) {
+    if (!productId) return;
+    await selectImageVariant(productId, imageId);
+    const refreshed = await getProduct(productId);
+    setProduct(refreshed);
+  }
+
   async function handleRegenerateImage(style = "studio_white") {
     if (!productId) return;
     setRegeneratingImage(true);
@@ -345,13 +389,17 @@ export default function App() {
               ? "Check any image"
               : isMyListingsRoute
               ? "My listings"
+              : isBatchRoute
+              ? "Batch upload"
               : "Create listing"}
           </h1>
           <p className="subtitle">
             {isCheckRoute
-              ? "Inspect any product image for AI generation probability, region heatmap, and EXIF metadata."
+              ? "Inspect any product image for AI generation probability, region heatmap, and EXIF signals."
               : isMyListingsRoute
               ? "Reopen generated products, review audit scores, and download updated packs."
+              : isBatchRoute
+              ? "Queue up to 10 SKU descriptions through BullMQ and export one combined CSV."
               : "Upload product photos or a description to extract structured catalog facts and verified listings."}
           </p>
         </div>
@@ -359,10 +407,17 @@ export default function App() {
           <nav className="top-nav" aria-label="Main navigation">
             <button
               type="button"
-              className={`nav-tab ${!isCheckRoute && !isMyListingsRoute ? "active" : ""}`}
+              className={`nav-tab ${!isCheckRoute && !isMyListingsRoute && !isBatchRoute ? "active" : ""}`}
               onClick={() => navigate("/")}
             >
               Create listing
+            </button>
+            <button
+              type="button"
+              className={`nav-tab ${isBatchRoute ? "active" : ""}`}
+              onClick={() => navigate("/batch")}
+            >
+              Batch (≤10)
             </button>
             <button
               type="button"
@@ -379,7 +434,7 @@ export default function App() {
               Check any image
             </button>
           </nav>
-          {!isCheckRoute && !isMyListingsRoute && canReset && (
+          {!isCheckRoute && !isMyListingsRoute && !isBatchRoute && canReset && (
             <button type="button" className="btn btn-secondary" onClick={handleStartOver}>
               Start over
             </button>
@@ -396,6 +451,8 @@ export default function App() {
       <main className="page-body">
         {isCheckRoute ? (
           <CheckImagePage />
+        ) : isBatchRoute ? (
+          <BatchPage onOpenProduct={handleOpenSavedProduct} />
         ) : isMyListingsRoute ? (
           <MyListingsPage user={user} onOpenProduct={handleOpenSavedProduct} />
         ) : (
@@ -403,11 +460,13 @@ export default function App() {
             <ListingUploadForm
               images={images}
               description={description}
+              forceDriftTest={forceDriftTest}
               isSubmitting={phase === "submitting"}
               disabled={phase === "polling" || phase === "ready"}
               onAddImages={handleAddImages}
               onRemoveImage={handleRemoveImage}
               onDescriptionChange={setDescription}
+              onToggleForceDrift={setForceDriftTest}
               onSubmit={handleSubmit}
             />
 
@@ -440,6 +499,9 @@ export default function App() {
                 onRegenerateListing={handleRegenerateListing}
                 onRegenerateImage={handleRegenerateImage}
                 onRerunFidelity={handleRerunFidelity}
+                onCompareGeneric={handleCompareGeneric}
+                onGenerateVariants={handleGenerateVariants}
+                onSelectVariant={handleSelectVariant}
                 onApprove={handleApprove}
                 onRefine={handleRefine}
                 onRetryLanguage={handleRetryLanguage}

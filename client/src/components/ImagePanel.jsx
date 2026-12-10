@@ -1,4 +1,5 @@
 import { useState } from "react";
+import VoiceInputButton from "./VoiceInputButton.jsx";
 
 function formatLabelBadge(label) {
   if (label === "enhanced") return "Enhanced";
@@ -7,14 +8,25 @@ function formatLabelBadge(label) {
   return label || "Output";
 }
 
+function styleLabel(style) {
+  if (style === "wooden_table") return "Warm wooden table";
+  if (style === "marble_counter") return "Marble / festive";
+  return "Clean studio";
+}
+
 export default function ImagePanel({
   inputImage,
   outputImage,
+  variantImages = [],
+  genericComparison = null,
   approved = false,
   refinementCount = 0,
   maxRefinements = 3,
   onRegenerateImage,
   onRerunFidelity,
+  onCompareGeneric,
+  onGenerateVariants,
+  onSelectVariant,
   onApprove,
   onRefine,
   regenerating = false,
@@ -24,6 +36,10 @@ export default function ImagePanel({
   const [resolution, setResolution] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const [rerunningFid, setRerunningFid] = useState(false);
+  const [comparing, setComparing] = useState(false);
+  const [compareErr, setCompareErr] = useState("");
+  const [loadingVariants, setLoadingVariants] = useState(false);
+  const [selectingId, setSelectingId] = useState("");
   const [changeOpen, setChangeOpen] = useState(false);
   const [changeText, setChangeText] = useState("");
   const [refining, setRefining] = useState(false);
@@ -206,6 +222,12 @@ export default function ImagePanel({
               disabled={refining}
               aria-label="Request image change"
             />
+            <VoiceInputButton
+              onTranscript={(spoken) =>
+                setChangeText((prev) => (prev ? `${prev} ${spoken}` : spoken))
+              }
+              disabled={refining}
+            />
             <button
               type="submit"
               className="btn btn-primary btn-sm"
@@ -295,6 +317,177 @@ export default function ImagePanel({
           </span>
         )}
       </div>
+
+      <div className="image-demo-actions">
+        {inputImage && onCompareGeneric && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={comparing}
+            onClick={async () => {
+              setComparing(true);
+              setCompareErr("");
+              try {
+                await onCompareGeneric();
+              } catch (err) {
+                setCompareErr(err.message || "Comparison failed.");
+              } finally {
+                setComparing(false);
+              }
+            }}
+          >
+            {comparing
+              ? "Running generic AI tool..."
+              : genericComparison?.genericUrl
+                ? "Refresh generic AI comparison"
+                : "Compare with a generic AI tool"}
+          </button>
+        )}
+
+        {onGenerateVariants && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={loadingVariants}
+            onClick={async () => {
+              setLoadingVariants(true);
+              try {
+                await onGenerateVariants();
+              } finally {
+                setLoadingVariants(false);
+              }
+            }}
+          >
+            {loadingVariants ? "Building 3 styles..." : "Generate 3 background variants"}
+          </button>
+        )}
+      </div>
+
+      {compareErr && <p className="row-error">{compareErr}</p>}
+
+      {genericComparison?.genericUrl && (
+        <div className="generic-compare-box">
+          <div className="card-head">
+            <div>
+              <h3>Anchored Packshot vs. Generic AI Tool</h3>
+              <p className="muted-line">
+                Both outputs run through the exact same Fidelity Gate &amp; Authenticity detector
+              </p>
+            </div>
+          </div>
+          <div className="compare-cards-grid">
+            <div className="compare-unit-card">
+              <div className="compare-unit-head">
+                <strong>Catalog Genius (Anchored)</strong>
+                <span className={`badge ${outputImage.flagged ? "badge-claim claim-contradicted" : "badge-claim claim-supported"}`}>
+                  {outputImage.fidelity ? (outputImage.fidelity.passed ? "Fidelity Passed" : "Fidelity Flagged") : "Enhanced"}
+                </span>
+              </div>
+              <img src={outputImage.url} alt="Anchored packshot" className="compare-unit-img" />
+              <div className="compare-unit-stats">
+                {outputImage.fidelity && (
+                  <>
+                    <span>Shape: <strong>{Number(outputImage.fidelity.shape_similarity || 0).toFixed(2)}</strong></span>
+                    <span>Colour ΔE: <strong>{Number(outputImage.fidelity.colour_delta_e || 0).toFixed(2)}</strong></span>
+                  </>
+                )}
+                {outputImage.authenticity && (
+                  <span>
+                    Auth: <strong>{Math.round(Number(outputImage.authenticity.score || 0) * 100)}%</strong> ({outputImage.authenticity.verdict})
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="compare-unit-card">
+              <div className="compare-unit-head">
+                <strong>Generic AI Generation</strong>
+                <span
+                  className={`badge ${
+                    genericComparison.fidelity?.passed
+                      ? "badge-claim claim-supported"
+                      : "badge-claim claim-contradicted"
+                  }`}
+                >
+                  {genericComparison.fidelity?.passed ? "Fidelity Passed" : "Fidelity Failed"}
+                </span>
+              </div>
+              <img src={genericComparison.genericUrl} alt="Generic AI generation" className="compare-unit-img" />
+              <div className="compare-unit-stats">
+                {genericComparison.fidelity && (
+                  <>
+                    <span>Shape: <strong>{Number(genericComparison.fidelity.shape_similarity || 0).toFixed(2)}</strong></span>
+                    <span>Colour ΔE: <strong>{Number(genericComparison.fidelity.colour_delta_e || 0).toFixed(2)}</strong></span>
+                    {Array.isArray(genericComparison.fidelity.reason_codes) &&
+                      genericComparison.fidelity.reason_codes.length > 0 && (
+                        <span className="reason-pill">
+                          Codes: {genericComparison.fidelity.reason_codes.join(", ")}
+                        </span>
+                      )}
+                  </>
+                )}
+                {genericComparison.authenticity && (
+                  <span>
+                    Auth: <strong>{Math.round(Number(genericComparison.authenticity.score || 0) * 100)}%</strong> ({genericComparison.authenticity.verdict})
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {Array.isArray(variantImages) && variantImages.length > 1 && (
+        <div className="variants-strip-box">
+          <h3>Background style variants</h3>
+          <div className="variants-grid">
+            {variantImages.map((vImg) => {
+              const isActive = vImg._id === outputImage._id;
+              return (
+                <div key={vImg._id} className={`variant-card ${isActive ? "variant-active" : ""}`}>
+                  <img src={vImg.url} alt={styleLabel(vImg.style)} className="variant-thumb" />
+                  <div className="variant-meta">
+                    <strong>{styleLabel(vImg.style)}</strong>
+                    {vImg.fidelity && (
+                      <span
+                        className={`badge ${
+                          vImg.fidelity.passed ? "badge-claim claim-supported" : "badge-claim claim-contradicted"
+                        }`}
+                      >
+                        {vImg.fidelity.passed ? "Fidelity OK" : "Flagged"}
+                      </span>
+                    )}
+                    {vImg.authenticity && (
+                      <span className="muted-line">
+                        AI {Math.round(Number(vImg.authenticity.score || 0) * 100)}%
+                      </span>
+                    )}
+                  </div>
+                  {isActive ? (
+                    <span className="badge badge-category">Active packshot</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      disabled={selectingId === vImg._id}
+                      onClick={async () => {
+                        setSelectingId(vImg._id);
+                        try {
+                          await onSelectVariant?.(vImg._id);
+                        } finally {
+                          setSelectingId("");
+                        }
+                      }}
+                    >
+                      {selectingId === vImg._id ? "Switching..." : "Use this packshot"}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -231,3 +231,96 @@ export function buildWooCommerceCsvExport({ product, listings, images }) {
 
   return buildCsvDocument(headers, [row]);
 }
+
+function formatFactVal(val) {
+  if (val === null || val === undefined) return "";
+  if (Array.isArray(val)) return val.map(formatFactVal).filter(Boolean).join(", ");
+  if (typeof val === "object") {
+    return Object.entries(val)
+      .map(([k, v]) => `${k}: ${formatFactVal(v)}`)
+      .join("; ");
+  }
+  return String(val);
+}
+
+export function buildTemplateCsvExport({ template, product, listings, images, verifyUrl = "" }) {
+  const sorted = sortListings(listings);
+  const byLang = new Map(sorted.map((item) => [item.lang, item]));
+  const en = byLang.get("en") || sorted[0] || {};
+  const hi = byLang.get("hi") || {};
+  const kn = byLang.get("kn") || {};
+  const primaryImage = selectPrimaryImage(images);
+  const sku = `CG-${String(product._id).slice(-8).toUpperCase()}`;
+
+  const factMap = new Map((product.facts || []).map((f) => [f.key, f]));
+  function resolveField(src) {
+    if (!src) return "";
+    if (src === "sku") return sku;
+    if (src === "verifyUrl") return verifyUrl;
+    if (src === "image.url") return primaryImage?.url || "";
+    if (src === "image.label") return primaryImage?.label || "";
+    if (src === "en.title") return en.title || "";
+    if (src === "en.description") return en.description || "";
+    if (src === "en.category") return en.category || product.category || "";
+    if (src === "en.tags") return Array.isArray(en.tags) ? en.tags.join(", ") : "";
+    if (src === "en.bullets_pipe") return Array.isArray(en.bullets) ? en.bullets.join(" | ") : "";
+    if (src === "en.attributes_semi") return formatAttributes(en.attributes);
+    if (src.startsWith("en.bullet.")) {
+      const idx = Number(src.split(".").pop());
+      return Array.isArray(en.bullets) ? en.bullets[idx] || "" : "";
+    }
+    if (src === "hi.title") return hi.title || "";
+    if (src === "kn.title") return kn.title || "";
+    if (src.startsWith("fact.")) {
+      const fk = src.slice(5);
+      const f = factMap.get(fk);
+      if (!f || f.status === "missing") return "";
+      return formatFactVal(f.value);
+    }
+    return "";
+  }
+
+  const cols = Array.isArray(template?.columns) ? template.columns : [];
+  const headers = cols.map((c) => c.header || c.source || "");
+  const row = cols.map((c) => resolveField(c.source));
+  return buildCsvDocument(headers, [row]);
+}
+
+export function buildBatchCsvExport(entries) {
+  const headers = [
+    "product_id",
+    "sku",
+    "status",
+    "en_title",
+    "en_bullets",
+    "en_description",
+    "hi_title",
+    "kn_title",
+    "category",
+    "image_url",
+    "image_label",
+    "verify_url",
+  ];
+  const rows = (entries || []).map(({ product, listings, images, verifyUrl }) => {
+    const byLang = new Map((listings || []).map((l) => [l.lang, l]));
+    const en = byLang.get("en") || {};
+    const hi = byLang.get("hi") || {};
+    const kn = byLang.get("kn") || {};
+    const img = selectPrimaryImage(images || []);
+    return [
+      String(product._id),
+      `CG-${String(product._id).slice(-8).toUpperCase()}`,
+      product.status || "",
+      en.title || "",
+      Array.isArray(en.bullets) ? en.bullets.join(" | ") : "",
+      en.description || "",
+      hi.title || "",
+      kn.title || "",
+      en.category || product.category || "",
+      img?.url || "",
+      img?.label || "",
+      verifyUrl || "",
+    ];
+  });
+  return buildCsvDocument(headers, rows);
+}

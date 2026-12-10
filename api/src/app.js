@@ -8,6 +8,7 @@ import verifyRoutes from "./routes/verify.js";
 import usageRoutes from "./routes/usage.js";
 import listingRoutes from "./routes/listings.js";
 import authRoutes from "./routes/auth.js";
+import transcribeRoutes from "./routes/transcribe.js";
 import { attachOptionalUser } from "./middleware/auth.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
@@ -31,6 +32,7 @@ app.use("/api/authenticate", authenticateRoutes);
 app.use("/api/verify", verifyRoutes);
 app.use("/api/usage", usageRoutes);
 app.use("/api/listings", listingRoutes);
+app.use("/api/transcribe", transcribeRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

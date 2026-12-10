@@ -24,7 +24,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_GEMINI_CHAIN = (
     "gemini-2.5-flash",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash-lite",
     "gemini-flash-latest",
 )
 MAX_ATTEMPTS_PER_TARGET = 3
@@ -115,10 +114,15 @@ def _record_failure(target: Tuple[str, str], is_transient: bool) -> None:
 
 
 def _is_transient_error(exc: Exception) -> bool:
+    msg = str(getattr(exc, "message", exc)).lower()
+    if any(
+        fatal in msg
+        for fatal in ("no longer available", "not_found", "is not found", "404 not found", "permission denied", "api_key_invalid")
+    ):
+        return False
     code = getattr(exc, "status_code", None)
     if code in (429, 500, 502, 503, 504):
         return True
-    msg = str(getattr(exc, "message", exc)).lower()
     return any(
         term in msg
         for term in (

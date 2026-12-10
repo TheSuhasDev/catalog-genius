@@ -46,12 +46,15 @@ async function parseJsonResponse(response) {
   return data;
 }
 
-export async function createProduct({ files, description }) {
+export async function createProduct({ files, description, forceDriftTest = false }) {
   const formData = new FormData();
   for (const file of files) {
     formData.append("images", file);
   }
   formData.append("description", description.trim());
+  if (forceDriftTest) {
+    formData.append("forceDriftTest", "1");
+  }
 
   const response = await fetch(`${API_BASE}/api/products`, {
     method: "POST",
@@ -72,8 +75,63 @@ export async function getProduct(productId) {
   return parseJsonResponse(response);
 }
 
-export function getExportUrl(productId, target = "csv") {
-  return `${API_BASE}/api/products/${encodeURIComponent(productId)}/export?target=${encodeURIComponent(target)}`;
+export function getExportUrl(productId, target = "csv", template = "") {
+  const extra = template ? `&template=${encodeURIComponent(template)}` : "";
+  return `${API_BASE}/api/products/${encodeURIComponent(productId)}/export?target=${encodeURIComponent(target)}${extra}`;
+}
+
+export async function getExportTemplates() {
+  const response = await fetch(`${API_BASE}/api/products/export-templates`);
+  return parseJsonResponse(response);
+}
+
+export async function compareGenericAi(productId) {
+  const response = await fetch(
+    `${API_BASE}/api/products/${encodeURIComponent(productId)}/compare-generic`,
+    { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({}) }
+  );
+  return parseJsonResponse(response);
+}
+
+export async function generateImageVariants(productId) {
+  const response = await fetch(
+    `${API_BASE}/api/products/${encodeURIComponent(productId)}/variants`,
+    { method: "POST", headers: authHeaders() }
+  );
+  return parseJsonResponse(response);
+}
+
+export async function selectImageVariant(productId, imageId) {
+  const response = await fetch(
+    `${API_BASE}/api/products/${encodeURIComponent(productId)}/variants/${encodeURIComponent(imageId)}/select`,
+    { method: "POST", headers: authHeaders() }
+  );
+  return parseJsonResponse(response);
+}
+
+export async function transcribeVoice(audioBlob, language = "en") {
+  const formData = new FormData();
+  formData.append("audio", audioBlob, "voice.webm");
+  formData.append("language", language);
+  const response = await fetch(`${API_BASE}/api/transcribe`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: formData,
+  });
+  return parseJsonResponse(response);
+}
+
+export async function createBatchProducts(items) {
+  const response = await fetch(`${API_BASE}/api/products/batch`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ items }),
+  });
+  return parseJsonResponse(response);
+}
+
+export function getBatchExportUrl(ids = []) {
+  return `${API_BASE}/api/products/batch-export?ids=${encodeURIComponent(ids.join(","))}`;
 }
 
 export async function getVerifyCard(publicId) {
