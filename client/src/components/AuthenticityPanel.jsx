@@ -116,6 +116,16 @@ export default function AuthenticityPanel({ imageDoc }) {
           ))}
         </ul>
       )}
+
+      {auth.exif && (
+        <div className="exif-box">
+          <h4>EXIF &amp; C2PA signals</h4>
+          <p className="muted-line">
+            {auth.exif.consistency_note || "No camera EXIF or software metadata found."} · C2PA:{" "}
+            <strong>{auth.exif.c2pa_present ? "Detected" : "Not present"}</strong>
+          </p>
+        </div>
+      )}
     </section>
   );
 }

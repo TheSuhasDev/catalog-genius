@@ -64,7 +64,7 @@ def _get_bundle():
         return _CLIP_MODEL, _CLIP_PREPROCESS, _CLIP_DEVICE, _CLF_BUNDLE
 
 
-def extract_exif_info(img: Image.Image) -> Dict[str, Any]:
+def extract_exif_info(img: Image.Image, raw_bytes: Optional[bytes] = None) -> Dict[str, Any]:
     raw_exif = {}
     try:
         exif = img.getexif()
@@ -76,13 +76,62 @@ def extract_exif_info(img: Image.Image) -> Dict[str, Any]:
     except Exception:
         pass
 
-    has_camera_exif = bool(raw_exif.get("Make") or raw_exif.get("Model"))
+    make = raw_exif.get("Make")
+    model = raw_exif.get("Model")
+    software = raw_exif.get("Software")
+    has_camera_exif = bool(make or model)
+
+    c2pa_present = False
+    c2pa_note = "No C2PA Content Credentials found"
+    if raw_bytes:
+        head = raw_bytes[:250_000].lower()
+        if b"c2pa" in head or b"contentcredentials" in head or b"c2pa.org" in head:
+            c2pa_present = True
+            c2pa_note = "C2PA Content Credentials marker detected in file header"
+        elif b"jumb" in head:
+            c2pa_present = True
+            c2pa_note = "JUMBF metadata box marker detected (check Content Credentials)"
+
+    sw_lower = (software or "").lower()
+    ai_software_tokens = (
+        "stable diffusion",
+        "comfyui",
+        "automatic1111",
+        "midjourney",
+        "dall-e",
+        "flux",
+        "firefly",
+        "bing image",
+    )
+    edit_software_tokens = ("photoshop", "lightroom", "gimp", "canva", "snapseed", "pillow", "lavf")
+
+    if has_camera_exif:
+        if any(tok in sw_lower for tok in ai_software_tokens):
+            exif_consistency = "suspicious"
+            consistency_note = f"Camera EXIF ({make or ''} {model or ''}) conflicts with AI Software tag ({software})"
+        elif software and any(tok in sw_lower for tok in edit_software_tokens):
+            exif_consistency = "consistent_edited"
+            consistency_note = f"Camera EXIF present ({make or ''} {model or ''}), post-processed in {software}"
+        else:
+            exif_consistency = "consistent"
+            consistency_note = "Camera EXIF Make/Model metadata is present and consistent"
+    elif software:
+        exif_consistency = "software_only"
+        consistency_note = f"Software tag present ({software}) without camera Make/Model"
+    else:
+        exif_consistency = "none"
+        consistency_note = "No camera EXIF or software metadata found"
+
     return {
         "has_camera_exif": has_camera_exif,
-        "make": raw_exif.get("Make"),
-        "model": raw_exif.get("Model"),
-        "software": raw_exif.get("Software"),
+        "make": make,
+        "model": model,
+        "software": software,
         "datetime": raw_exif.get("DateTimeOriginal") or raw_exif.get("DateTime"),
+        "c2pa_present": c2pa_present,
+        "c2pa_note": c2pa_note,
+        "exif_consistency": exif_consistency,
+        "consistency_note": consistency_note,
     }
 
 
@@ -209,9 +258,12 @@ def _build_reasons(
 
     if exif_info.get("has_camera_exif"):
         cam_parts = [p for p in (exif_info.get("make"), exif_info.get("model")) if p]
-        s3 = f"Camera EXIF metadata is present ({' '.join(cam_parts)})."
+        extra_c2pa = " C2PA credentials marker found." if exif_info.get("c2pa_present") else ""
+        s3 = f"Camera EXIF metadata is present ({' '.join(cam_parts)}; {exif_info.get('consistency_note') or 'consistent'}).{extra_c2pa}"
+    elif exif_info.get("software"):
+        s3 = f"{exif_info.get('consistency_note') or 'Software-only metadata found.'} ({exif_info.get('c2pa_note')})."
     else:
-        s3 = "No camera EXIF metadata was found (common in AI outputs, web downloads, and re-saved images)."
+        s3 = f"No camera EXIF metadata was found (common in AI outputs, web downloads, and re-saved images); {exif_info.get('c2pa_note')}."
 
     s4 = "Note: Automated AI detectors are imperfect and should be read alongside fidelity and source checks."
     return [s1, s2, s3, s4]
@@ -228,7 +280,7 @@ def check_authenticity(image_bytes: bytes) -> Dict[str, Any]:
     import torch
 
     pil_raw = Image.open(io.BytesIO(image_bytes))
-    exif_info = extract_exif_info(pil_raw)
+    exif_info = extract_exif_info(pil_raw, image_bytes)
     rgb_img = pil_raw.convert("RGB")
 
     clip_model, preprocess, device, clf_bundle = _get_bundle()

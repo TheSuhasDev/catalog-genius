@@ -28,6 +28,8 @@ export default function ListingPanel({
   product,
   onRetryLanguage,
   onSaveListingEdit,
+  onApprove,
+  onRefine,
 }) {
   const [activeLang, setActiveLang] = useState("en");
   const [retryingLang, setRetryingLang] = useState("");
@@ -39,7 +41,15 @@ export default function ListingPanel({
   const [draftTags, setDraftTags] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState("");
+  const [changeOpen, setChangeOpen] = useState(false);
+  const [changeText, setChangeText] = useState("");
+  const [refining, setRefining] = useState(false);
+  const [refineMsg, setRefineMsg] = useState(null);
   const tabRefs = useRef([]);
+
+  const listingApproved = Boolean(product?.listingApproved || product?.approved);
+  const refinementCount = Number(product?.refinementCount || 0);
+  const maxRefinements = Number(product?.maxRefinements || 3);
 
   const listings = Array.isArray(product.listings) ? product.listings : [];
   const listingByLang = new Map(listings.map((item) => [item.lang, item]));
@@ -154,13 +164,100 @@ export default function ListingPanel({
           {activeListing && !editing && (
             <>
               <CopyBtn text={fullCopyText} label="Copy all" />
-              <button type="button" className="btn btn-secondary btn-sm" onClick={startEdit}>
-                Edit listing
-              </button>
+              {!listingApproved && (
+                <>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={startEdit}>
+                    Edit listing
+                  </button>
+                  {onApprove && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onApprove("listing")}
+                      disabled={refining}
+                    >
+                      Approve listing
+                    </button>
+                  )}
+                  {onRefine && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={refining || refinementCount >= maxRefinements}
+                      onClick={() => {
+                        setRefineMsg(null);
+                        setChangeOpen((p) => !p);
+                      }}
+                    >
+                      Request change ({refinementCount}/{maxRefinements})
+                    </button>
+                  )}
+                </>
+              )}
+              {listingApproved && (
+                <span className="badge badge-claim claim-supported">Listing approved (locked)</span>
+              )}
             </>
           )}
         </div>
       </div>
+
+      {changeOpen && !listingApproved && (
+        <form
+          className="refine-box"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!changeText.trim()) return;
+            setRefining(true);
+            setRefineMsg(null);
+            try {
+              const res = await onRefine?.({ request: changeText.trim(), target: "listing" });
+              if (res?.declined) {
+                setRefineMsg({ type: "declined", text: res.reason });
+              } else {
+                setRefineMsg({
+                  type: "ok",
+                  text: `Listing refined (round ${res?.refinementCount || refinementCount + 1}/${maxRefinements}).`,
+                });
+                setChangeText("");
+                setChangeOpen(false);
+              }
+            } catch (err) {
+              setRefineMsg({ type: "error", text: err.message || "Listing refinement failed." });
+            } finally {
+              setRefining(false);
+            }
+          }}
+        >
+          <div className="inline-editor">
+            <input
+              type="text"
+              className="input input-wide"
+              placeholder='e.g. "Add fact: Weight 500 g, Origin: Coorg, and mention crisp texture"'
+              value={changeText}
+              onChange={(e) => setChangeText(e.target.value)}
+              disabled={refining}
+              aria-label="Request listing change"
+            />
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={refining || !changeText.trim()}
+            >
+              {refining ? "Refining..." : "Apply change"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {refineMsg && (
+        <div
+          className={`refine-feedback ${refineMsg.type === "declined" || refineMsg.type === "error" ? "refine-declined" : "refine-ok"}`}
+          role="status"
+        >
+          {refineMsg.text}
+        </div>
+      )}
 
       {(failedLanguages.length > 0 || warnings.length > 0) && (
         <div className="partial-banner inline-partial" role="status">

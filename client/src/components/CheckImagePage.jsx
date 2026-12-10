@@ -128,15 +128,24 @@ export default function CheckImagePage() {
 
               {result.exif && (
                 <div className="exif-box">
-                  <h4>Camera EXIF metadata</h4>
+                  <h4>EXIF &amp; C2PA provenance signals</h4>
                   {result.exif.has_camera_exif ? (
                     <p>
-                      Present: {[result.exif.make, result.exif.model].filter(Boolean).join(" ")}
-                      {result.exif.software ? ` (${result.exif.software})` : ""}
+                      Camera Make/Model:{" "}
+                      {[result.exif.make, result.exif.model].filter(Boolean).join(" ")}
+                      {result.exif.software ? ` · Software: ${result.exif.software}` : ""}
                     </p>
                   ) : (
                     <p>No camera Make/Model EXIF metadata detected.</p>
                   )}
+                  {result.exif.consistency_note && (
+                    <p className="muted-line">EXIF check: {result.exif.consistency_note}</p>
+                  )}
+                  <p className="muted-line">
+                    C2PA Content Credentials:{" "}
+                    <strong>{result.exif.c2pa_present ? "Present" : "Not present"}</strong>
+                    {result.exif.c2pa_note ? ` — ${result.exif.c2pa_note}` : ""}
+                  </p>
                 </div>
               )}
             </div>

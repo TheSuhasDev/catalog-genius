@@ -1,6 +1,7 @@
 import { Router } from "express";
 import multer from "multer";
 import { env } from "../config/env.js";
+import { checkQuota, recordQuotaUsage } from "../middleware/auth.js";
 
 const ALLOWED_MIME_TYPES = new Set([
   "image/jpeg",
@@ -29,6 +30,11 @@ const router = Router();
 
 router.post("/", uploadSingle, async (req, res, next) => {
   try {
+    const quota = checkQuota(req.user, "checks");
+    if (!quota.allowed) {
+      return res.status(429).json({ error: quota.message });
+    }
+
     const file = req.file;
     if (!file) {
       return res.status(400).json({ error: "Provide an image file in the 'image' field" });
@@ -60,6 +66,7 @@ router.post("/", uploadSingle, async (req, res, next) => {
       return res.status(aiResponse.status >= 500 ? 502 : aiResponse.status).json({ error: msg });
     }
 
+    await recordQuotaUsage(req.user, "checks");
     return res.json(parsed);
   } catch (err) {
     return next(err);

@@ -2036,3 +2036,109 @@ body {
     position: static;
   }
 }
+
+/* --- Phase 3: Refine, Report/Appeal, Account & Quota UI --- */
+.account-bar-wrap {
+  position: relative;
+}
+
+.account-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.5rem);
+  width: 320px;
+  z-index: 40;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
+}
+
+.account-pop-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.account-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.privacy-note {
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.quota-upgrade-note {
+  padding: 0.5rem 0.65rem;
+  border-radius: 6px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.delete-confirm-box {
+  padding: 0.65rem;
+  border-radius: 6px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  font-size: 0.8rem;
+  color: #7f1d1d;
+}
+
+.btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #dc2626;
+}
+
+.btn-danger:hover {
+  background: #b91c1c;
+}
+
+.danger-text {
+  color: #dc2626;
+}
+
+.flagged-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.refine-box {
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+}
+
+.refine-feedback {
+  margin: 0.65rem 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.refine-feedback.refine-declined {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.refine-feedback.refine-ok {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+}
+
+.report-form {
+  margin-bottom: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}

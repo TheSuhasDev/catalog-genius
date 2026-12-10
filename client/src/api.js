@@ -1,4 +1,27 @@
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/+$/, "");
+const TOKEN_KEY = "cg_auth_token";
+
+export function getStoredToken() {
+  try {
+    return window.localStorage.getItem(TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredToken(token) {
+  try {
+    if (token) window.localStorage.setItem(TOKEN_KEY, token);
+    else window.localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function authHeaders(extra = {}) {
+  const token = getStoredToken();
+  return token ? { ...extra, Authorization: `Bearer ${token}` } : { ...extra };
+}
 
 async function parseJsonResponse(response) {
   const text = await response.text();
@@ -32,6 +55,7 @@ export async function createProduct({ files, description }) {
 
   const response = await fetch(`${API_BASE}/api/products`, {
     method: "POST",
+    headers: authHeaders(),
     body: formData,
   });
 
@@ -113,7 +137,9 @@ export async function patchListing(listingId, updates) {
 
 export async function listProducts(userId = "") {
   const qs = userId ? `?userId=${encodeURIComponent(userId)}` : "";
-  const response = await fetch(`${API_BASE}/api/products${qs}`);
+  const response = await fetch(`${API_BASE}/api/products${qs}`, {
+    headers: authHeaders(),
+  });
   return parseJsonResponse(response);
 }
 
@@ -122,8 +148,72 @@ export async function authenticateImage(file) {
   formData.append("image", file);
   const response = await fetch(`${API_BASE}/api/authenticate`, {
     method: "POST",
+    headers: authHeaders(),
     body: formData,
   });
+  return parseJsonResponse(response);
+}
+
+export async function loginAccount(email) {
+  const response = await fetch(`${API_BASE}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const data = await parseJsonResponse(response);
+  if (data?.token) setStoredToken(data.token);
+  return data;
+}
+
+export async function getAuthMe() {
+  const response = await fetch(`${API_BASE}/api/auth/me`, {
+    headers: authHeaders(),
+  });
+  return parseJsonResponse(response);
+}
+
+export async function deleteMyData() {
+  const response = await fetch(`${API_BASE}/api/auth/me`, {
+    method: "DELETE",
+    headers: authHeaders(),
+  });
+  const data = await parseJsonResponse(response);
+  setStoredToken("");
+  return data;
+}
+
+export async function refineProduct(productId, payload) {
+  const response = await fetch(
+    `${API_BASE}/api/products/${encodeURIComponent(productId)}/refine`,
+    {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }
+  );
+  return parseJsonResponse(response);
+}
+
+export async function rerunFidelity(productId) {
+  const response = await fetch(
+    `${API_BASE}/api/products/${encodeURIComponent(productId)}/rerun-fidelity`,
+    {
+      method: "POST",
+      headers: authHeaders(),
+    }
+  );
+  return parseJsonResponse(response);
+}
+
+export async function reportTrustCard(publicId, payload) {
+  const response = await fetch(
+    `${API_BASE}/api/verify/${encodeURIComponent(publicId)}/report`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
   return parseJsonResponse(response);
 }
 

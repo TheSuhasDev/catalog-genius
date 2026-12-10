@@ -33,6 +33,9 @@ export default function ResultsWorkspace({
   onSaveFact,
   onRegenerateListing,
   onRegenerateImage,
+  onRerunFidelity,
+  onApprove,
+  onRefine,
   onRetryLanguage,
   onSaveListingEdit,
   regeneratingListing = false,
@@ -133,6 +136,24 @@ export default function ResultsWorkspace({
             </div>
           )}
 
+          <div className="summary-meta-line">
+            Refinements: <strong>{product?.refinementCount || 0} / {product?.maxRefinements || 3}</strong>
+          </div>
+
+          {product?.approved ? (
+            <div className="badge badge-claim claim-supported">Approved &amp; locked</div>
+          ) : (
+            onApprove && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onApprove("all")}
+              >
+                Approve all &amp; lock
+              </button>
+            )
+          )}
+
           <ul className="summary-jump-list">
             {STEPS.map((st) => (
               <li key={st.key}>
@@ -187,7 +208,13 @@ export default function ResultsWorkspace({
             <ImagePanel
               inputImage={inputImage}
               outputImage={outputImage}
+              approved={Boolean(product?.imageApproved || product?.approved)}
+              refinementCount={Number(product?.refinementCount || 0)}
+              maxRefinements={Number(product?.maxRefinements || 3)}
               onRegenerateImage={onRegenerateImage}
+              onRerunFidelity={onRerunFidelity}
+              onApprove={onApprove}
+              onRefine={onRefine}
               regenerating={regeneratingImage}
             />
           )}
@@ -197,6 +224,8 @@ export default function ResultsWorkspace({
               product={product}
               onRetryLanguage={onRetryLanguage}
               onSaveListingEdit={onSaveListingEdit}
+              onApprove={onApprove}
+              onRefine={onRefine}
             />
           )}
 

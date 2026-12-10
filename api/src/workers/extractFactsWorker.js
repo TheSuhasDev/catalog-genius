@@ -6,8 +6,38 @@ import { Product } from "../models/Product.js";
 import { Job } from "../models/Job.js";
 import { Image } from "../models/Image.js";
 import { Listing } from "../models/Listing.js";
-import { TrustCard } from "../models/TrustCard.js";
+import { generatePublicId, TrustCard } from "../models/TrustCard.js";
+import { signTrustCardFields } from "../utils/trustCardSigning.js";
 import { EXTRACT_FACTS_QUEUE } from "../queues/extractFactsQueue.js";
+
+export async function createSignedTrustCard({ productId, imageDoc, rawBytes = null }) {
+  const publicId = generatePublicId();
+  const payloadFields = {
+    publicId,
+    imageUrl: imageDoc.url || "",
+    imageId: imageDoc._id,
+    label: imageDoc.label,
+    fidelity: imageDoc.fidelity || null,
+    alignment: imageDoc.alignment || null,
+    authenticity: imageDoc.authenticity || null,
+  };
+  const sigMeta = signTrustCardFields(payloadFields, rawBytes);
+  return TrustCard.create({
+    productId,
+    imageId: imageDoc._id,
+    imageUrl: imageDoc.url || "",
+    label: imageDoc.label,
+    fidelity: imageDoc.fidelity || null,
+    alignment: imageDoc.alignment || null,
+    authenticity: imageDoc.authenticity || null,
+    flagged: Boolean(imageDoc.flagged),
+    reason_codes: Array.isArray(imageDoc.reason_codes) ? imageDoc.reason_codes : [],
+    publicId,
+    imageHash: sigMeta.imageHash,
+    signedAt: sigMeta.signedAt,
+    signature: sigMeta.signature,
+  });
+}
 
 const VALID_SOURCES = new Set(["seller_text", "seller", "ocr", "vision"]);
 const VALID_STATUSES = new Set(["ok", "conflicted", "missing"]);
@@ -189,6 +219,7 @@ export async function runImageBranch({ productId, imageUrls, facts, category, st
           authenticity,
           flagged: !fidelity?.passed,
           reason_codes: reasonCodes,
+          style: packshot.style || style,
         },
       };
     }
@@ -226,6 +257,7 @@ export async function runImageBranch({ productId, imageUrls, facts, category, st
         authenticity,
         flagged: Boolean(generated.flagged),
         reason_codes: Array.isArray(generated.reason_codes) ? generated.reason_codes : [],
+        style,
       },
     };
   } catch (err) {
@@ -440,17 +472,7 @@ export async function processExtractFacts(bullJob) {
       });
       if (imgRes.ok && imgRes.imageDoc) {
         const savedImg = await Image.create(imgRes.imageDoc);
-        await TrustCard.create({
-          productId,
-          imageId: savedImg._id,
-          imageUrl: savedImg.url,
-          label: savedImg.label,
-          fidelity: savedImg.fidelity || null,
-          alignment: savedImg.alignment || null,
-          authenticity: savedImg.authenticity || null,
-          flagged: Boolean(savedImg.flagged),
-          reason_codes: Array.isArray(savedImg.reason_codes) ? savedImg.reason_codes : [],
-        });
+        await createSignedTrustCard({ productId, imageDoc: savedImg });
         imageSavedEarly = true;
         await updateJobState(jobId, bullJob, {
           progress: textSavedEarly ? 90 : 60,

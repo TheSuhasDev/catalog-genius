@@ -17,6 +17,7 @@ from authenticity import check_authenticity, warmup_authenticity_model
 from claims import verify_claims
 from extractor import download_images, extract_facts_from_inputs, extract_facts_with_meta
 from fidelity import check_fidelity
+from interpret import interpret_change_request
 from listing import generate_multilingual_listing, retry_single_language_listing
 from packshot.composite import compose_packshot
 from packshot.styles import DEFAULT_STYLE, list_styles
@@ -97,6 +98,17 @@ class ExifInfo(BaseModel):
     model: Optional[str] = None
     software: Optional[str] = None
     datetime: Optional[str] = None
+    c2pa_present: Optional[bool] = False
+    c2pa_note: Optional[str] = None
+    exif_consistency: Optional[str] = "none"
+    consistency_note: Optional[str] = None
+
+
+class InterpretRequest(BaseModel):
+    request: str
+    facts: List[Dict[str, Any]] = Field(default_factory=list)
+    mode: Literal["photo", "text_only"] = "photo"
+    current_style: Optional[str] = DEFAULT_STYLE
 
 
 class AuthenticityResponse(BaseModel):
@@ -612,3 +624,25 @@ async def authenticity_check_endpoint(request: Request):
     )
 
     return AuthenticityResponse(**result)
+
+
+@app.post("/ai/interpret")
+async def interpret_endpoint(payload: InterpretRequest):
+    """Interpret a typed seller change request into structured edit instructions."""
+    req_text = (payload.request or "").strip()
+    if not req_text:
+        raise HTTPException(status_code=400, detail="request must not be empty")
+    try:
+        res = await run_in_threadpool(
+            interpret_change_request,
+            req_text,
+            payload.facts or [],
+            payload.mode,
+            payload.current_style or DEFAULT_STYLE,
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("Interpret failed: %s", exc)
+        return JSONResponse(status_code=502, content={"detail": str(exc)})

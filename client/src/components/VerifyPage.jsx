@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { toPng } from "html-to-image";
-import { getVerifyCard } from "../api.js";
+import { getVerifyCard, reportTrustCard } from "../api.js";
 import TrustCard from "./TrustCard.jsx";
 
 export default function VerifyPage({ publicId }) {
@@ -9,6 +9,12 @@ export default function VerifyPage({ publicId }) {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState("Inaccurate authenticity verdict");
+  const [reportDetails, setReportDetails] = useState("");
+  const [reportEmail, setReportEmail] = useState("");
+  const [reportStatus, setReportStatus] = useState("");
+  const [reporting, setReporting] = useState(false);
   const captureRef = useRef(null);
 
   useEffect(() => {
@@ -60,6 +66,26 @@ export default function VerifyPage({ publicId }) {
     }
   }
 
+  async function handleSubmitReport(e) {
+    e.preventDefault();
+    setReporting(true);
+    setReportStatus("");
+    try {
+      const resp = await reportTrustCard(publicId, {
+        reason: reportReason,
+        details: reportDetails,
+        reporterEmail: reportEmail,
+      });
+      setReportStatus(resp.message || "Report / appeal recorded for review.");
+      setReportDetails("");
+      setReportOpen(false);
+    } catch (err) {
+      setError(err.message || "Failed to submit report.");
+    } finally {
+      setReporting(false);
+    }
+  }
+
   if (loading) {
     return (
       <main className="verify-standalone">
@@ -81,6 +107,15 @@ export default function VerifyPage({ publicId }) {
   return (
     <main className="verify-standalone">
       <div className="verify-toolbar">
+        {typeof card?.signatureValid === "boolean" && (
+          <span
+            className={`badge ${
+              card.signatureValid ? "badge-claim claim-supported" : "badge-claim claim-contradicted"
+            }`}
+          >
+            {card.signatureValid ? "Signature valid (HMAC-SHA256)" : "Card or image has been changed"}
+          </span>
+        )}
         <button type="button" className="btn btn-secondary" onClick={handleCopyLink}>
           {copied ? "Verify link copied!" : "Copy verify link"}
         </button>
@@ -92,7 +127,71 @@ export default function VerifyPage({ publicId }) {
         >
           {downloading ? "Rendering PNG..." : "Download card as PNG"}
         </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => setReportOpen((p) => !p)}
+        >
+          Report / appeal
+        </button>
       </div>
+
+      {reportStatus && (
+        <div className="card partial-banner" role="status" style={{ marginBottom: "1rem" }}>
+          <strong>{reportStatus}</strong>
+        </div>
+      )}
+
+      {reportOpen && (
+        <form className="card report-form" onSubmit={handleSubmitReport}>
+          <h3>Report or appeal Trust Card</h3>
+          <label className="field">
+            <span className="listing-label">Reason</span>
+            <select
+              className="input"
+              value={reportReason}
+              onChange={(e) => setReportReason(e.target.value)}
+            >
+              <option value="Inaccurate authenticity verdict">Inaccurate authenticity verdict</option>
+              <option value="Seller photo incorrectly flagged">Seller photo incorrectly flagged</option>
+              <option value="Product drift or misleading claim">Product drift or misleading claim</option>
+              <option value="Other">Other</option>
+            </select>
+          </label>
+          <label className="field">
+            <span className="listing-label">Details</span>
+            <textarea
+              className="textarea"
+              rows={2}
+              placeholder="Explain why you are appealing or reporting this card..."
+              value={reportDetails}
+              onChange={(e) => setReportDetails(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="listing-label">Email (optional)</span>
+            <input
+              type="email"
+              className="input"
+              placeholder="you@example.com"
+              value={reportEmail}
+              onChange={(e) => setReportEmail(e.target.value)}
+            />
+          </label>
+          <div className="inline-actions">
+            <button type="submit" className="btn btn-primary btn-sm" disabled={reporting}>
+              {reporting ? "Submitting..." : "Submit report"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setReportOpen(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
 
       {error && (
         <div className="error-banner" role="alert" style={{ marginBottom: "1rem" }}>

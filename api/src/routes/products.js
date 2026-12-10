@@ -9,7 +9,12 @@ import { uploadImageBuffer } from "../config/cloudinary.js";
 import { extractFactsQueue } from "../queues/extractFactsQueue.js";
 import { uploadProductImages } from "../middleware/upload.js";
 import { env } from "../config/env.js";
-import { runImageBranch } from "../workers/extractFactsWorker.js";
+import { checkQuota, recordQuotaUsage } from "../middleware/auth.js";
+import { verifyTrustCardSignature } from "../utils/trustCardSigning.js";
+import {
+  createSignedTrustCard,
+  runImageBranch,
+} from "../workers/extractFactsWorker.js";
 import {
   buildShopifyCsvExport,
   buildStandardCsvExport,
@@ -63,13 +68,20 @@ router.get("/", async (req, res, next) => {
 
 router.post("/", uploadProductImages, async (req, res, next) => {
   try {
+    const quota = checkQuota(req.user, "listings");
+    if (!quota.allowed) {
+      return res.status(429).json({ error: quota.message });
+    }
+
     const files = req.files || [];
     const description =
       typeof req.body?.description === "string" ? req.body.description.trim() : "";
     const userId =
-      typeof req.body?.userId === "string" && req.body.userId.trim()
-        ? req.body.userId.trim()
-        : "anonymous";
+      req.user?.email
+        ? req.user.email
+        : typeof req.body?.userId === "string" && req.body.userId.trim()
+          ? req.body.userId.trim()
+          : "anonymous";
     const category =
       typeof req.body?.category === "string" ? req.body.category.trim() : "";
 
@@ -109,6 +121,8 @@ router.post("/", uploadProductImages, async (req, res, next) => {
       description,
       category,
     });
+
+    await recordQuotaUsage(req.user, "listings");
 
     return res.status(201).json({
       productId: product._id,
@@ -191,6 +205,7 @@ router.get("/:id", async (req, res, next) => {
       listings,
       trustCards: trustCards.map((c) => ({
         ...c,
+        signatureValid: verifyTrustCardSignature(c),
         verifyUrl: `${env.PUBLIC_BASE_URL}/verify/${c.publicId}`,
       })),
       publicVerifyBase: env.PUBLIC_BASE_URL,
@@ -390,25 +405,342 @@ router.post("/:id/regenerate-image", async (req, res, next) => {
     const savedImg = await Image.create(imgRes.imageDoc);
 
     await TrustCard.deleteMany({ productId: id });
-    const card = await TrustCard.create({
-      productId: id,
-      imageId: savedImg._id,
-      imageUrl: savedImg.url,
-      label: savedImg.label,
-      fidelity: savedImg.fidelity || null,
-      alignment: savedImg.alignment || null,
-      authenticity: savedImg.authenticity || null,
-      flagged: Boolean(savedImg.flagged),
-      reason_codes: Array.isArray(savedImg.reason_codes) ? savedImg.reason_codes : [],
-    });
+    const card = await createSignedTrustCard({ productId: id, imageDoc: savedImg });
 
     return res.json({
       image: savedImg,
       trustCard: {
         ...card.toObject(),
+        signatureValid: true,
         verifyUrl: `${env.PUBLIC_BASE_URL}/verify/${card.publicId}`,
       },
       seconds: imgRes.seconds,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/:id/rerun-fidelity", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ error: "Invalid product id" });
+    }
+    const product = await Product.findById(id).lean();
+    if (!product) {
+      return res.status(404).json({ error: "Product not found" });
+    }
+    const sourceUrl = product.inputImages?.[0];
+    const packshot = await Image.findOne({ productId: id, role: "packshot" }).sort({ createdAt: -1 });
+    if (!sourceUrl || !packshot) {
+      return res.status(400).json({ error: "Fidelity re-run requires a source photo and a packshot" });
+    }
+
+    const aiResp = await fetch(`${env.AI_SERVICE_URL}/ai/fidelity`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "ngrok-skip-browser-warning": "true",
+      },
+      body: JSON.stringify({ source_url: sourceUrl, output_url: packshot.url }),
+      signal: AbortSignal.timeout(90_000),
+    });
+    const fid = await aiResp.json().catch(() => null);
+    if (!aiResp.ok || !fid) {
+      return res.status(502).json({ error: fid?.detail || "AI fidelity check failed" });
+    }
+
+    packshot.fidelity = fid;
+    packshot.flagged = !fid.passed;
+    packshot.reason_codes = !fid.passed && Array.isArray(fid.reason_codes) ? fid.reason_codes : [];
+    await packshot.save();
+
+    await TrustCard.deleteMany({ imageId: packshot._id });
+    const card = await createSignedTrustCard({ productId: id, imageDoc: packshot });
+
+    return res.json({
+      image: packshot,
+      trustCard: {
+        ...card.toObject(),
+        signatureValid: true,
+        verifyUrl: `${env.PUBLIC_BASE_URL}/verify/${card.publicId}`,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/:id/refine", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ error: "Invalid product id" });
+    }
+    const product = await Product.findById(id);
+    if (!product) {
+      return res.status(404).json({ error: "Product not found" });
+    }
+
+    // Approval lock flow
+    if (req.body?.approve === true) {
+      const target = String(req.body?.target || "all").toLowerCase();
+      if (target === "image") product.imageApproved = true;
+      else if (target === "listing") product.listingApproved = true;
+      else {
+        product.imageApproved = true;
+        product.listingApproved = true;
+      }
+      product.approved = Boolean(product.imageApproved && product.listingApproved);
+      await product.save();
+      return res.json({
+        approved: product.approved,
+        imageApproved: product.imageApproved,
+        listingApproved: product.listingApproved,
+      });
+    }
+
+    const requestText = String(req.body?.request || "").trim();
+    if (!requestText) {
+      return res.status(400).json({ error: "Provide a change request" });
+    }
+
+    const maxRounds = product.maxRefinements || 3;
+    const currentRound = product.refinementCount || 0;
+    if (currentRound >= maxRounds) {
+      return res.status(400).json({
+        error: `Maximum ${maxRounds} refinement rounds reached for this listing.`,
+      });
+    }
+
+    const requestedScope = String(req.body?.target || "auto").toLowerCase();
+    if (requestedScope === "image" && product.imageApproved) {
+      return res.status(400).json({ error: "Image is approved and locked." });
+    }
+    if (requestedScope === "listing" && product.listingApproved) {
+      return res.status(400).json({ error: "Listing is approved and locked." });
+    }
+
+    const currentOutImg = await Image.findOne({
+      productId: id,
+      role: { $in: ["packshot", "generated"] },
+    }).sort({ createdAt: -1 });
+
+    const mode = Array.isArray(product.inputImages) && product.inputImages.length > 0 ? "photo" : "text_only";
+    const interpResp = await fetch(`${env.AI_SERVICE_URL}/ai/interpret`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "ngrok-skip-browser-warning": "true",
+      },
+      body: JSON.stringify({
+        request: requestText,
+        facts: product.facts || [],
+        mode,
+        current_style: currentOutImg?.style || "studio_white",
+      }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const interp = await interpResp.json().catch(() => null);
+    if (!interpResp.ok || !interp) {
+      return res.status(502).json({ error: interp?.detail || "Failed to interpret change request" });
+    }
+
+    if (interp.refuses_product_change) {
+      product.refinementHistory = [
+        ...(Array.isArray(product.refinementHistory) ? product.refinementHistory : []),
+        {
+          round: currentRound,
+          request: requestText,
+          declined: true,
+          reason: interp.reason,
+          createdAt: new Date().toISOString(),
+        },
+      ];
+      await product.save();
+      return res.json({
+        declined: true,
+        reason: interp.reason,
+        interpreted: interp,
+        refinementCount: product.refinementCount || 0,
+        maxRefinements: maxRounds,
+      });
+    }
+
+    // Merge new seller facts before updating listing/image
+    const newFacts = Array.isArray(interp.new_facts) ? interp.new_facts : [];
+    for (const nf of newFacts) {
+      const k = String(nf?.key || "").trim();
+      if (!k || nf.value === undefined || nf.value === "") continue;
+      const existing = product.facts.find((f) => f.key === k);
+      if (existing) {
+        existing.value = nf.value;
+        existing.source = "seller";
+        existing.confidence = 1.0;
+        existing.status = "ok";
+      } else {
+        product.facts.push({
+          key: k,
+          value: nf.value,
+          source: "seller",
+          confidence: 1.0,
+          status: "ok",
+          alternatives: [],
+        });
+      }
+    }
+
+    let finalTarget = requestedScope !== "auto" ? requestedScope : interp.target || "listing";
+    if (newFacts.length > 0 && finalTarget === "image" && requestedScope === "auto") {
+      finalTarget = "both";
+    }
+
+    let imageUpdated = false;
+    let listingUpdated = false;
+    let revGpuSeconds = 0;
+    let revImageGenCalls = 0;
+    let revInTokens = Number(interp.usage?.input_tokens || 0);
+    let revOutTokens = Number(interp.usage?.output_tokens || 0);
+    let revLlmCalls = Number(interp.usage?.calls || 0);
+
+    if (finalTarget === "image" || finalTarget === "both") {
+      if (product.imageApproved) {
+        return res.status(400).json({ error: "Image is approved and locked." });
+      }
+      const nextStyle = interp?.parameters?.style || currentOutImg?.style || "studio_white";
+      const imgRes = await runImageBranch({
+        productId: id,
+        imageUrls: product.inputImages || [],
+        facts: product.facts || [],
+        category: product.category || "",
+        style: nextStyle,
+      });
+      revGpuSeconds += Number(imgRes.gpuSeconds || 0);
+      revImageGenCalls += Number(imgRes.imageGenCalls || 0);
+      if (imgRes.ok && imgRes.imageDoc) {
+        await Image.deleteMany({ productId: id, role: { $in: ["packshot", "generated"] } });
+        const savedImg = await Image.create({
+          ...imgRes.imageDoc,
+          style: nextStyle,
+          round: currentRound + 1,
+        });
+        await TrustCard.deleteMany({ productId: id });
+        await createSignedTrustCard({ productId: id, imageDoc: savedImg });
+        imageUpdated = true;
+      }
+    }
+
+    if (finalTarget === "listing" || finalTarget === "both" || newFacts.length > 0) {
+      if (!product.listingApproved) {
+        const listResp = await fetch(`${env.AI_SERVICE_URL}/ai/listing`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "ngrok-skip-browser-warning": "true",
+          },
+          body: JSON.stringify({ facts: product.facts || [] }),
+          signal: AbortSignal.timeout(120_000),
+        });
+        const listData = await listResp.json().catch(() => null);
+        if (listResp.ok && listData?.en) {
+          const claims = Array.isArray(listData.claims) ? listData.claims : [];
+          const langStatusMap = listData.language_status || {};
+          const generatedBy = listData.generatedBy === "fallback" ? "fallback" : "llm";
+          const qualityScore = typeof listData.qualityScore === "number" ? listData.qualityScore : null;
+          const qualityReasons = Array.isArray(listData.qualityReasons) ? listData.qualityReasons : [];
+          const docs = [];
+          for (const lang of ["en", "hi", "kn"]) {
+            const blk = listData[lang];
+            if (!blk || typeof blk !== "object") continue;
+            const ls = langStatusMap[lang] || {};
+            docs.push({
+              productId: id,
+              lang,
+              title: String(blk.title || ""),
+              bullets: Array.isArray(blk.bullets) ? blk.bullets : [],
+              description: String(blk.description || ""),
+              attributes: blk.attributes || {},
+              tags: Array.isArray(blk.tags) ? blk.tags : [],
+              category: String(blk.category || ""),
+              claims: lang === "en" ? claims : claims.filter((c) => c.lang === lang),
+              status: ls.status || "ok",
+              modelUsed: String(ls.model || listData?.providers?.[lang] || ""),
+              generatedBy,
+              promptVersion: String(listData.promptVersion || "v3"),
+              qualityScore,
+              qualityReasons,
+              errorDetail: ls.error_detail || null,
+            });
+          }
+          if (docs.length > 0) {
+            await Listing.deleteMany({ productId: id });
+            await Listing.insertMany(docs);
+            product.omitted_facts = Array.isArray(listData.omitted_facts) ? listData.omitted_facts : [];
+            product.failed_languages = Array.isArray(listData.failed_languages) ? listData.failed_languages : [];
+            product.warnings = Array.isArray(listData.warnings) ? listData.warnings : [];
+            product.listingOutOfDate = false;
+            listingUpdated = true;
+          }
+          for (const blk of Object.values(listData.usage || {})) {
+            revInTokens += Number(blk?.input_tokens || 0);
+            revOutTokens += Number(blk?.output_tokens || 0);
+            revLlmCalls += Number(blk?.calls || 0);
+          }
+        }
+      }
+    }
+
+    product.refinementCount = currentRound + 1;
+    product.refinementHistory = [
+      ...(Array.isArray(product.refinementHistory) ? product.refinementHistory : []),
+      {
+        round: product.refinementCount,
+        request: requestText,
+        target: finalTarget,
+        action: interp.action,
+        newFactsAdded: newFacts.map((n) => n.key),
+        imageUpdated,
+        listingUpdated,
+        declined: false,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    await product.save();
+
+    // Append revision cost telemetry onto the latest job if present
+    const latestJob = await Job.findOne({ productId: id }).sort({ createdAt: -1 });
+    if (latestJob) {
+      const prev = latestJob.usage || {};
+      const nextIn = Number(prev.input_tokens || 0) + revInTokens;
+      const nextOut = Number(prev.output_tokens || 0) + revOutTokens;
+      const nextGpu = Number(prev.gpu_seconds || 0) + revGpuSeconds;
+      const nextImgCalls = Number(prev.image_gen_calls || 0) + revImageGenCalls;
+      const nextShadow =
+        (nextIn / 1_000_000) * env.SHADOW_LLM_INPUT_INR_PER_1M +
+        (nextOut / 1_000_000) * env.SHADOW_LLM_OUTPUT_INR_PER_1M +
+        (nextGpu / 3600) * env.SHADOW_GPU_INR_PER_HOUR +
+        nextImgCalls * env.SHADOW_IMAGE_GEN_INR_PER_IMAGE;
+
+      latestJob.usage = {
+        ...prev,
+        llm_calls: Number(prev.llm_calls || 0) + revLlmCalls,
+        input_tokens: nextIn,
+        output_tokens: nextOut,
+        gpu_seconds: Number(nextGpu.toFixed(3)),
+        image_gen_calls: nextImgCalls,
+        shadow_cost_inr: Number(nextShadow.toFixed(4)),
+      };
+      await latestJob.save();
+    }
+
+    return res.json({
+      declined: false,
+      interpreted: interp,
+      imageUpdated,
+      listingUpdated,
+      refinementCount: product.refinementCount,
+      maxRefinements: maxRounds,
     });
   } catch (err) {
     return next(err);

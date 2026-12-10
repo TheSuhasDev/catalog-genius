@@ -117,6 +117,16 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true, showDow
         <div className="trust-brand">
           <span className="trust-kicker">Catalog Genius Trust Card</span>
           {publicId && <span className="trust-id">ID: {publicId}</span>}
+          {typeof card.signatureValid === "boolean" && (
+            <span
+              className={`badge ${
+                card.signatureValid ? "badge-claim claim-supported" : "badge-claim claim-contradicted"
+              }`}
+              title="HMAC-SHA256 over image hash, label, fidelity/alignment, authenticity, and timestamp"
+            >
+              {card.signatureValid ? "Signature valid" : "Card or image has been changed"}
+            </span>
+          )}
         </div>
         <div className="trust-top-right">
           <span className={`badge image-badge ${badge.cls}`}>{badge.text}</span>

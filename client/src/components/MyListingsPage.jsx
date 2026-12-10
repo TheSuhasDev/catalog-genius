@@ -1,17 +1,19 @@
 import { useEffect, useState } from "react";
 import { listProducts } from "../api.js";
 
-export default function MyListingsPage({ onOpenProduct }) {
+export default function MyListingsPage({ user, onOpenProduct }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [scope, setScope] = useState(() => (user?.email ? "mine" : "all"));
 
   useEffect(() => {
     let cancelled = false;
     async function load() {
       setLoading(true);
       try {
-        const data = await listProducts();
+        const uid = scope === "mine" && user?.email ? user.email : "";
+        const data = await listProducts(uid);
         if (!cancelled) {
           setProducts(data.products || []);
           setError("");
@@ -26,7 +28,7 @@ export default function MyListingsPage({ onOpenProduct }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [scope, user?.email]);
 
   return (
     <section className="card">
@@ -35,6 +37,24 @@ export default function MyListingsPage({ onOpenProduct }) {
           <h2>My listings</h2>
           <p className="muted-line">Recent products created in this workspace</p>
         </div>
+        {user?.email && (
+          <div className="inline-actions">
+            <button
+              type="button"
+              className={`btn btn-xs ${scope === "mine" ? "btn-primary" : "btn-secondary"}`}
+              onClick={() => setScope("mine")}
+            >
+              My account ({user.email})
+            </button>
+            <button
+              type="button"
+              className={`btn btn-xs ${scope === "all" ? "btn-primary" : "btn-secondary"}`}
+              onClick={() => setScope("all")}
+            >
+              All workspace
+            </button>
+          </div>
+        )}
       </div>
 
       {loading && <p className="muted-line">Loading saved products...</p>}

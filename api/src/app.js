@@ -7,6 +7,8 @@ import authenticateRoutes from "./routes/authenticate.js";
 import verifyRoutes from "./routes/verify.js";
 import usageRoutes from "./routes/usage.js";
 import listingRoutes from "./routes/listings.js";
+import authRoutes from "./routes/auth.js";
+import { attachOptionalUser } from "./middleware/auth.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
 const app = express();
@@ -19,8 +21,10 @@ app.use(
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(attachOptionalUser);
 
 app.use("/health", healthRoutes);
+app.use("/api/auth", authRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/jobs", jobRoutes);
 app.use("/api/authenticate", authenticateRoutes);

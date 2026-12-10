@@ -1,12 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import {
   createProduct,
+  deleteMyData,
+  getAuthMe,
   getJob,
   getProduct,
+  loginAccount,
   patchListing,
+  refineProduct,
   regenerateProductImage,
   regenerateProductListing,
+  rerunFidelity,
   retryListingLanguage,
+  setStoredToken,
   updateProductFact,
 } from "./api.js";
 import ListingUploadForm from "./components/ListingUploadForm.jsx";
@@ -16,6 +22,7 @@ import MyListingsPage from "./components/MyListingsPage.jsx";
 import CheckImagePage from "./components/CheckImagePage.jsx";
 import VerifyPage from "./components/VerifyPage.jsx";
 import CostPanel from "./components/CostPanel.jsx";
+import AccountBar from "./components/AccountBar.jsx";
 
 const POLL_INTERVAL_MS = 1200;
 
@@ -33,6 +40,13 @@ export default function App() {
   const [submitError, setSubmitError] = useState("");
   const [regenerating, setRegenerating] = useState(false);
   const [regeneratingImage, setRegeneratingImage] = useState(false);
+  const [user, setUser] = useState(null);
+
+  useEffect(() => {
+    getAuthMe()
+      .then((res) => setUser(res?.user || null))
+      .catch(() => {});
+  }, []);
 
   const imagesRef = useRef(images);
   imagesRef.current = images;
@@ -176,6 +190,7 @@ export default function App() {
       setProductId(result.productId);
       setJobId(result.jobId);
       setPhase("polling");
+      refreshUserQuota();
     } catch (err) {
       setSubmitError(err.message || "Failed to create listing.");
       setPhase("error");
@@ -217,6 +232,53 @@ export default function App() {
     if ((refreshed.failed_languages || []).length === 0) {
       setJobState((prev) => ({ ...prev, error: null }));
     }
+  }
+
+  async function refreshUserQuota() {
+    try {
+      const me = await getAuthMe();
+      setUser(me?.user || null);
+    } catch {
+      // Ignore transient auth check failures
+    }
+  }
+
+  async function handleLogin(email) {
+    const data = await loginAccount(email);
+    setUser(data?.user || null);
+  }
+
+  function handleLogout() {
+    setStoredToken("");
+    setUser(null);
+  }
+
+  async function handleDeleteMyData() {
+    await deleteMyData();
+    setUser(null);
+    handleStartOver();
+  }
+
+  async function handleRerunFidelity() {
+    if (!productId) return;
+    await rerunFidelity(productId);
+    const refreshed = await getProduct(productId);
+    setProduct(refreshed);
+  }
+
+  async function handleApprove(target = "all") {
+    if (!productId) return;
+    await refineProduct(productId, { approve: true, target });
+    const refreshed = await getProduct(productId);
+    setProduct(refreshed);
+  }
+
+  async function handleRefine(payload) {
+    if (!productId) return null;
+    const res = await refineProduct(productId, payload);
+    const refreshed = await getProduct(productId);
+    setProduct(refreshed);
+    return res;
   }
 
   async function handleRegenerateImage(style = "studio_white") {
@@ -322,6 +384,12 @@ export default function App() {
               Start over
             </button>
           )}
+          <AccountBar
+            user={user}
+            onLogin={handleLogin}
+            onLogout={handleLogout}
+            onDeleteMyData={handleDeleteMyData}
+          />
         </div>
       </header>
 
@@ -329,7 +397,7 @@ export default function App() {
         {isCheckRoute ? (
           <CheckImagePage />
         ) : isMyListingsRoute ? (
-          <MyListingsPage onOpenProduct={handleOpenSavedProduct} />
+          <MyListingsPage user={user} onOpenProduct={handleOpenSavedProduct} />
         ) : (
           <>
             <ListingUploadForm
@@ -371,6 +439,9 @@ export default function App() {
                 onSaveFact={handleSaveFact}
                 onRegenerateListing={handleRegenerateListing}
                 onRegenerateImage={handleRegenerateImage}
+                onRerunFidelity={handleRerunFidelity}
+                onApprove={handleApprove}
+                onRefine={handleRefine}
                 onRetryLanguage={handleRetryLanguage}
                 onSaveListingEdit={handleSaveListingEdit}
                 regeneratingListing={regenerating}

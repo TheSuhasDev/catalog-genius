@@ -10,13 +10,24 @@ function formatLabelBadge(label) {
 export default function ImagePanel({
   inputImage,
   outputImage,
+  approved = false,
+  refinementCount = 0,
+  maxRefinements = 3,
   onRegenerateImage,
+  onRerunFidelity,
+  onApprove,
+  onRefine,
   regenerating = false,
 }) {
   const [sliderPos, setSliderPos] = useState(50);
-  const [selectedStyle, setSelectedStyle] = useState("studio_white");
+  const [selectedStyle, setSelectedStyle] = useState(outputImage?.style || "studio_white");
   const [resolution, setResolution] = useState(null);
   const [downloading, setDownloading] = useState(false);
+  const [rerunningFid, setRerunningFid] = useState(false);
+  const [changeOpen, setChangeOpen] = useState(false);
+  const [changeText, setChangeText] = useState("");
+  const [refining, setRefining] = useState(false);
+  const [refineMsg, setRefineMsg] = useState(null);
 
   if (!outputImage) {
     return (
@@ -96,15 +107,123 @@ export default function ImagePanel({
           >
             {downloading ? "Downloading..." : "Download PNG"}
           </button>
+          {approved ? (
+            <span className="badge badge-claim claim-supported">Image approved (locked)</span>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onApprove?.("image")}
+                disabled={refining || regenerating}
+              >
+                Approve image
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setRefineMsg(null);
+                  setChangeOpen((p) => !p);
+                }}
+                disabled={refining || refinementCount >= maxRefinements}
+              >
+                Request change ({refinementCount}/{maxRefinements})
+              </button>
+            </>
+          )}
         </div>
       </div>
 
       {outputImage.flagged && (
         <div className="flagged-banner" role="alert">
-          <strong>Flagged for review</strong>
-          {Array.isArray(outputImage.reason_codes) && outputImage.reason_codes.length > 0 && (
-            <span> — Reason codes: {outputImage.reason_codes.join(", ")}</span>
-          )}
+          <div className="flagged-row">
+            <div>
+              <strong>Flagged for review</strong>
+              {Array.isArray(outputImage.reason_codes) && outputImage.reason_codes.length > 0 && (
+                <span> — Reason codes: {outputImage.reason_codes.join(", ")}</span>
+              )}
+            </div>
+            {outputImage.role === "packshot" && onRerunFidelity && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-xs"
+                disabled={rerunningFid}
+                onClick={async () => {
+                  setRerunningFid(true);
+                  try {
+                    await onRerunFidelity();
+                  } finally {
+                    setRerunningFid(false);
+                  }
+                }}
+              >
+                {rerunningFid ? "Checking..." : "Re-run fidelity"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {changeOpen && !approved && (
+        <form
+          className="refine-box"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!changeText.trim()) return;
+            setRefining(true);
+            setRefineMsg(null);
+            try {
+              const res = await onRefine?.({ request: changeText.trim(), target: "image" });
+              if (res?.declined) {
+                setRefineMsg({ type: "declined", text: res.reason });
+              } else {
+                setRefineMsg({
+                  type: "ok",
+                  text: `Applied revision (round ${res?.refinementCount || refinementCount + 1}/${maxRefinements}).`,
+                });
+                setChangeText("");
+                setChangeOpen(false);
+              }
+            } catch (err) {
+              setRefineMsg({ type: "error", text: err.message || "Refinement failed." });
+            } finally {
+              setRefining(false);
+            }
+          }}
+        >
+          <div className="inline-editor">
+            <input
+              type="text"
+              className="input input-wide"
+              placeholder={
+                outputImage.role === "packshot"
+                  ? 'e.g. "Switch background to warm wooden table" (product pixels cannot be altered)'
+                  : 'e.g. "Show brass diya on a clean white studio backdrop"'
+              }
+              value={changeText}
+              onChange={(e) => setChangeText(e.target.value)}
+              disabled={refining}
+              aria-label="Request image change"
+            />
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={refining || !changeText.trim()}
+            >
+              {refining ? "Applying..." : "Apply change"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {refineMsg && (
+        <div
+          className={`refine-feedback ${refineMsg.type === "declined" || refineMsg.type === "error" ? "refine-declined" : "refine-ok"}`}
+          role="status"
+        >
+          {refineMsg.type === "declined" && <strong>Request declined: </strong>}
+          {refineMsg.text}
         </div>
       )}
 

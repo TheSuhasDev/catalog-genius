@@ -17,7 +17,7 @@ datasets/
 testset/
 outputs/
 cache/
-models/
+ai/models/
 
 # Build artifacts & logs
 dist/

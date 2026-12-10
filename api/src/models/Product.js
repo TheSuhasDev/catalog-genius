@@ -36,6 +36,12 @@ const productSchema = new mongoose.Schema(
     listingOutOfDate: { type: Boolean, default: false },
     insufficientFacts: { type: Boolean, default: false },
     missingDetailSuggestions: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    refinementCount: { type: Number, default: 0 },
+    maxRefinements: { type: Number, default: 3 },
+    refinementHistory: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    imageApproved: { type: Boolean, default: false },
+    listingApproved: { type: Boolean, default: false },
+    approved: { type: Boolean, default: false },
     status: {
       type: String,
       enum: ["pending", "processing", "completed", "partial", "failed"],
