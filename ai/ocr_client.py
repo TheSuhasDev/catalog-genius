@@ -84,25 +84,26 @@ def _parse_ocr_result(result) -> List[str]:
     return lines
 
 
-def extract_ocr_lines(image_bytes_list: List[bytes]) -> List[str]:
-    """Run CPU PaddleOCR on each image and return extracted text lines.
+def extract_ocr_lines_with_status(image_bytes_list: List[bytes]) -> tuple[List[str], bool]:
+    """Run CPU PaddleOCR on each image and return (lines, ocr_checked).
 
-    If PaddleOCR or numpy is missing or fails, logs a warning and returns [].
+    If PaddleOCR or numpy is missing or fails, logs a warning and returns ([], False).
     """
     if not image_bytes_list:
-        return []
+        return [], False
 
     engine = _get_ocr_engine()
     if engine is None:
-        return []
+        return [], False
 
     try:
         import numpy as np  # type: ignore
     except Exception as exc:
         logger.warning("NumPy unavailable for OCR (%s); continuing without OCR.", exc)
-        return []
+        return [], False
 
     all_lines: List[str] = []
+    any_succeeded = False
     for idx, img_bytes in enumerate(image_bytes_list, start=1):
         try:
             image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
@@ -116,12 +117,22 @@ def extract_ocr_lines(image_bytes_list: List[bytes]) -> List[str]:
                 result = engine.predict(img_array)
             else:
                 logger.warning("Unsupported PaddleOCR engine interface; continuing without OCR.")
-                return []
+                return [], False
 
+            any_succeeded = True
             lines = _parse_ocr_result(result)
             for line in lines:
                 all_lines.append(f"[Image {idx}] {line}")
         except Exception as exc:
             logger.warning("OCR failed on image %d (%s); skipping OCR for this image.", idx, exc)
 
-    return all_lines
+    return all_lines, any_succeeded
+
+
+def extract_ocr_lines(image_bytes_list: List[bytes]) -> List[str]:
+    """Run CPU PaddleOCR on each image and return extracted text lines.
+
+    If PaddleOCR or numpy is missing or fails, logs a warning and returns [].
+    """
+    lines, _ = extract_ocr_lines_with_status(image_bytes_list)
+    return lines

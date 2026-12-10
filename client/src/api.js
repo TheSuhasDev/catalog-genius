@@ -48,6 +48,30 @@ export async function getProduct(productId) {
   return parseJsonResponse(response);
 }
 
+export function getExportUrl(productId, target = "csv") {
+  return `${API_BASE}/api/products/${encodeURIComponent(productId)}/export?target=${encodeURIComponent(target)}`;
+}
+
+export async function getVerifyCard(publicId) {
+  const response = await fetch(`${API_BASE}/api/verify/${encodeURIComponent(publicId)}`);
+  return parseJsonResponse(response);
+}
+
+export async function getUsageSummary() {
+  const response = await fetch(`${API_BASE}/api/usage`);
+  return parseJsonResponse(response);
+}
+
+export async function authenticateImage(file) {
+  const formData = new FormData();
+  formData.append("image", file);
+  const response = await fetch(`${API_BASE}/api/authenticate`, {
+    method: "POST",
+    body: formData,
+  });
+  return parseJsonResponse(response);
+}
+
 export async function updateProductFact(productId, key, value) {
   const response = await fetch(
     `${API_BASE}/api/products/${encodeURIComponent(productId)}/facts`,

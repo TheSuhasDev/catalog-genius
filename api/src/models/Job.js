@@ -8,8 +8,17 @@ const jobSchema = new mongoose.Schema(
       required: true,
     },
     type: { type: String, default: "extract-facts" },
+    status: {
+      type: String,
+      enum: ["queued", "processing", "completed", "partial", "failed"],
+      default: "queued",
+    },
     stage: { type: String, default: "queued" },
     progress: { type: Number, min: 0, max: 100, default: 0 },
+    timings: { type: mongoose.Schema.Types.Mixed, default: {} },
+    usage: { type: mongoose.Schema.Types.Mixed, default: {} },
+    failed_languages: { type: [String], default: [] },
+    warnings: { type: [String], default: [] },
     error: { type: String, default: null },
   },
   { timestamps: true }

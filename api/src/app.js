@@ -3,6 +3,9 @@ import cors from "cors";
 import healthRoutes from "./routes/health.js";
 import productRoutes from "./routes/products.js";
 import jobRoutes from "./routes/jobs.js";
+import authenticateRoutes from "./routes/authenticate.js";
+import verifyRoutes from "./routes/verify.js";
+import usageRoutes from "./routes/usage.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
 const app = express();
@@ -19,6 +22,9 @@ app.use(express.urlencoded({ extended: true }));
 app.use("/health", healthRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/jobs", jobRoutes);
+app.use("/api/authenticate", authenticateRoutes);
+app.use("/api/verify", verifyRoutes);
+app.use("/api/usage", usageRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

@@ -7,8 +7,14 @@ from providers.base import ImageInput, TextVisionProvider
 class GeminiTextVisionProvider(TextVisionProvider):
     """TextVisionProvider backed by GeminiClient (google-genai SDK)."""
 
+    provider_name = "gemini"
+
     def __init__(self, client: Optional[GeminiClient] = None) -> None:
         self._client = client or GeminiClient()
+
+    @property
+    def model_name(self) -> str:
+        return self._client._model_name
 
     def extract_json(
         self,

@@ -16,3 +16,5 @@
 | GenImage | AI-generated vs. real image benchmark dataset | unknown, check | check | https://github.com/GenImage-Dataset/GenImage | needs verification |
 | ArtiFact | Synthetic vs. real image detection dataset | unknown, check | check | https://github.com/awsaf49/artifact | needs verification |
 | Synthbuster | Diffusion-generated image detection dataset | unknown, check | check | https://zenodo.org/records/10066048 | needs verification |
+| TheKernel01/Tiny-GenImage | Real vs AI-generated images (8 generators) for authenticity detector training | CC BY-NC-SA 4.0 (`unknown, check` commercial terms) | no | https://huggingface.co/datasets/TheKernel01/Tiny-GenImage | needs verification |
+| EasyOCR | Product printed-text OCR in fidelity gate | unknown, check | check | https://github.com/JaidedAI/EasyOCR | needs verification |

@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Optional
 
 from dotenv import load_dotenv
 
@@ -8,17 +9,36 @@ from providers.cloudflare_flux_provider import CloudflareFluxImageProvider
 from providers.default_detector import DefaultDetectorProvider
 from providers.flux_colab_provider import FluxColabImageProvider
 from providers.gemini_provider import GeminiTextVisionProvider
+from providers.openai_provider import OpenAITextVisionProvider
 
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
 
-def get_text_vision_provider() -> TextVisionProvider:
-    name = os.getenv("TEXT_VISION_PROVIDER", "gemini").strip().lower()
+def get_text_vision_provider(provider_name: Optional[str] = None) -> TextVisionProvider:
+    name = (
+        provider_name
+        if provider_name is not None
+        else os.getenv("TEXT_VISION_PROVIDER", "gemini")
+    ).strip().lower()
     if name == "gemini":
         return GeminiTextVisionProvider()
+    if name == "openai":
+        return OpenAITextVisionProvider()
     raise ValueError(
-        f"Unknown TEXT_VISION_PROVIDER '{name}'. Supported providers: gemini"
+        f"Unknown text-vision provider '{name}'. Supported providers: gemini, openai"
     )
+
+
+def get_listing_provider() -> TextVisionProvider:
+    default_name = os.getenv("TEXT_VISION_PROVIDER", "gemini")
+    name = (os.getenv("LISTING_PROVIDER") or default_name).strip().lower()
+    return get_text_vision_provider(name)
+
+
+def get_translate_provider() -> TextVisionProvider:
+    default_name = os.getenv("TEXT_VISION_PROVIDER", "gemini")
+    name = (os.getenv("TRANSLATE_PROVIDER") or default_name).strip().lower()
+    return get_text_vision_provider(name)
 
 
 def get_image_provider() -> ImageProvider:

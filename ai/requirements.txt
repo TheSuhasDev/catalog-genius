@@ -1,10 +1,33 @@
 fastapi>=0.115.0
+python-multipart>=0.0.9
 uvicorn[standard]>=0.32.0
 pydantic>=2.9.0
 python-dotenv>=1.0.1
 httpx>=0.27.2
 google-genai>=1.0.0
+openai>=1.50.0
 pillow>=10.0.0
+numpy>=1.26.0
+scipy>=1.11.0
+rembg[gpu]>=2.0.59
+open-clip-torch>=2.29.0
+scikit-image>=0.24.0
+easyocr>=1.7.0
+transformers>=4.45.0
+datasets>=3.0.0
+scikit-learn>=1.5.0
+
+# Runtime CUDA 12 / cuDNN 9 DLLs for onnxruntime-gpu (when PyTorch uses cu130):
+nvidia-cublas-cu12
+nvidia-cufft-cu12
+nvidia-cuda-runtime-cu12
+nvidia-cudnn-cu12
+
+# CUDA-enabled PyTorch (Windows, RTX 3050 / CUDA 13.0 wheel):
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
+
+# Optional background upscaler (falls back to Lanczos if unavailable or incompatible with torchvision):
+# realesrgan>=0.3.0
 
 # Optional CPU OCR (service logs a warning and continues without OCR if unavailable)
 # paddlepaddle>=2.6.0

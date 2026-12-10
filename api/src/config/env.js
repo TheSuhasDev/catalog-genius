@@ -15,4 +15,10 @@ export const env = {
   CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY || "",
   CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET || "",
   AI_SERVICE_URL: (process.env.AI_SERVICE_URL || "http://localhost:8000").replace(/\/+$/, ""),
+  COST_GPU_PER_HOUR_USD: Number(process.env.COST_GPU_PER_HOUR_USD) || 0,
+  COST_LLM_INPUT_PER_1M_USD: Number(process.env.COST_LLM_INPUT_PER_1M_USD) || 0,
+  COST_LLM_OUTPUT_PER_1M_USD: Number(process.env.COST_LLM_OUTPUT_PER_1M_USD) || 0,
+  COST_IMAGE_GEN_PER_IMAGE_USD: Number(process.env.COST_IMAGE_GEN_PER_IMAGE_USD) || 0,
+  USD_INR: Number(process.env.USD_INR) || 0,
+  LISTING_PRICE_INR: Number(process.env.LISTING_PRICE_INR) || 0,
 };

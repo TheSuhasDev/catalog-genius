@@ -2,9 +2,13 @@ import { Router } from "express";
 import mongoose from "mongoose";
 import { Product } from "../models/Product.js";
 import { Job } from "../models/Job.js";
+import { Image } from "../models/Image.js";
+import { Listing } from "../models/Listing.js";
+import { TrustCard } from "../models/TrustCard.js";
 import { uploadImageBuffer } from "../config/cloudinary.js";
 import { extractFactsQueue } from "../queues/extractFactsQueue.js";
 import { uploadProductImages } from "../middleware/upload.js";
+import { buildShopifyCsvExport, buildStandardCsvExport } from "../utils/exportCsv.js";
 
 const router = Router();
 
@@ -42,8 +46,10 @@ router.post("/", uploadProductImages, async (req, res, next) => {
     const jobRecord = await Job.create({
       productId: product._id,
       type: "extract-facts",
+      status: "queued",
       stage: "queued",
       progress: 0,
+      timings: {},
       error: null,
     });
 
@@ -64,6 +70,46 @@ router.post("/", uploadProductImages, async (req, res, next) => {
   }
 });
 
+router.get("/:id/export", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const target = String(req.query?.target || "csv").trim().toLowerCase();
+
+    if (target !== "csv" && target !== "shopify") {
+      return res.status(400).json({ error: "Invalid export target. Use target=csv or target=shopify" });
+    }
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ error: "Invalid product id" });
+    }
+
+    const product = await Product.findById(id).lean();
+    if (!product) {
+      return res.status(404).json({ error: "Product not found" });
+    }
+
+    const [listings, images] = await Promise.all([
+      Listing.find({ productId: id }).lean(),
+      Image.find({ productId: id }).sort({ createdAt: 1 }).lean(),
+    ]);
+
+    if (!listings || listings.length === 0) {
+      return res.status(404).json({ error: "No listings found for this product" });
+    }
+
+    const csvContent =
+      target === "shopify"
+        ? buildShopifyCsvExport({ product, listings, images })
+        : buildStandardCsvExport({ product, listings, images });
+
+    const filename = `catalog-genius-${id}-${target}.csv`;
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    return res.status(200).send(csvContent);
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.get("/:id", async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -76,7 +122,23 @@ router.get("/:id", async (req, res, next) => {
       return res.status(404).json({ error: "Product not found" });
     }
 
-    return res.json(product);
+    const [images, listings, latestJob, trustCards] = await Promise.all([
+      Image.find({ productId: id }).sort({ createdAt: 1 }).lean(),
+      Listing.find({ productId: id }).sort({ lang: 1 }).lean(),
+      Job.findOne({ productId: id }).sort({ createdAt: -1 }).lean(),
+      TrustCard.find({ productId: id }).sort({ createdAt: 1 }).lean(),
+    ]);
+
+    return res.json({
+      ...product,
+      omitted_facts: product.omitted_facts || [],
+      failed_languages: product.failed_languages || [],
+      warnings: product.warnings || [],
+      images,
+      listings,
+      trustCards,
+      timings: latestJob?.timings || {},
+    });
   } catch (err) {
     return next(err);
   }

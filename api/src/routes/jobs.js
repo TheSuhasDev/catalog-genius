@@ -19,8 +19,12 @@ router.get("/:id", async (req, res, next) => {
     return res.json({
       jobId: job._id,
       productId: job.productId,
+      status: job.status || job.stage,
       stage: job.stage,
       progress: job.progress,
+      timings: job.timings || {},
+      failed_languages: job.failed_languages || [],
+      warnings: job.warnings || [],
       error: job.error,
     });
   } catch (err) {

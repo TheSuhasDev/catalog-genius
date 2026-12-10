@@ -1,16 +1,26 @@
+import base64
+import json
 import logging
 import os
+import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import AliasChoices, BaseModel, Field
 
-from extractor import download_images, extract_facts_from_inputs
+from authenticity import check_authenticity, warmup_authenticity_model
+from extractor import download_images, extract_facts_from_inputs, extract_facts_with_meta
+from fidelity import check_fidelity
+from listing import generate_multilingual_listing
+from packshot.composite import compose_packshot
+from packshot.styles import DEFAULT_STYLE, list_styles
 from providers.base import ProviderError
+from text_to_image import generate_product_image
 
 # Load environment variables from ai/.env without logging or printing secrets
 load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env")
@@ -18,7 +28,7 @@ load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env")
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Catalog Genius AI Service", version="0.3.0")
+app = FastAPI(title="Catalog Genius AI Service", version="0.4.0")
 
 
 class ExtractFactsRequest(BaseModel):
@@ -44,6 +54,210 @@ class FactItem(BaseModel):
 
 class ExtractFactsResponse(BaseModel):
     facts: List[FactItem] = Field(default_factory=list)
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    usage: Optional[Dict[str, int]] = None
+
+
+class PackshotRequest(BaseModel):
+    image_url: str
+    category: Optional[str] = ""
+    style: Optional[str] = DEFAULT_STYLE
+
+
+class PixelTestResult(BaseModel):
+    passed: bool
+    differing_pixels: int
+    total_pixels: int
+
+
+class FidelityRequest(BaseModel):
+    source_url: str
+    output_url: str
+
+
+class FidelityResponse(BaseModel):
+    text_similarity: Any
+    shape_similarity: float
+    colour_delta_e: float
+    passed: bool
+    reason_codes: List[str] = Field(default_factory=list)
+    thresholds: Optional[Dict[str, float]] = None
+    seconds: float
+
+
+class ExifInfo(BaseModel):
+    has_camera_exif: bool
+    make: Optional[str] = None
+    model: Optional[str] = None
+    software: Optional[str] = None
+    datetime: Optional[str] = None
+
+
+class AuthenticityResponse(BaseModel):
+    score: float
+    verdict: Literal["likely_real", "inconclusive", "likely_ai"]
+    heatmap_base64: str
+    reasons: List[str] = Field(default_factory=list)
+    exif: ExifInfo
+    seconds: float
+
+
+@app.on_event("startup")
+def _startup_warmup() -> None:
+    def _preload():
+        try:
+            warmup_authenticity_model()
+            logger.info("Authenticity model preloaded cleanly.")
+        except FileNotFoundError:
+            logger.info("Authenticity model not trained yet; will load on demand after training.")
+        except Exception as exc:
+            logger.warning("Authenticity model preload skipped: %s", exc)
+
+    threading.Thread(target=_preload, daemon=True).start()
+
+
+class PackshotResponse(BaseModel):
+    image_base64: str
+    width: int
+    height: int
+    style: str
+    seconds: float
+    pixel_test: PixelTestResult
+    used_gpu: bool
+    upscaler: Literal["realesrgan", "lanczos"]
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    image_gen_calls: int = 1
+
+
+class GenerateImageRequest(BaseModel):
+    facts: List[Dict[str, Any]] = Field(default_factory=list)
+    style: Optional[str] = DEFAULT_STYLE
+
+
+class AlignmentResult(BaseModel):
+    score: float
+    margin: float
+    passed: bool
+    ocr_checked: bool
+
+
+class AttemptRecord(BaseModel):
+    attempt: int
+    prompt: str
+    score: float
+    margin: float
+    passed: bool
+    ocr_checked: bool
+    reason_codes: List[str] = Field(default_factory=list)
+
+
+class GenerateImageResponse(BaseModel):
+    image_base64: str
+    label: Literal["ai-generated"] = "ai-generated"
+    alignment: AlignmentResult
+    attempts: List[AttemptRecord]
+    flagged: bool
+    reason_codes: List[str] = Field(default_factory=list)
+    seconds: float
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    image_gen_calls: Optional[int] = None
+
+
+class ListingRequest(BaseModel):
+    facts: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class LocalizedListing(BaseModel):
+    title: str
+    bullets: List[str]
+    description: str
+    attributes: Dict[str, str]
+    tags: List[str]
+    category: str
+
+
+class ClaimItem(BaseModel):
+    text: str
+    status: Literal["supported", "unsupported", "contradicted"]
+    fact_key: Optional[str] = None
+
+
+class ListingResponse(BaseModel):
+    en: LocalizedListing
+    hi: Optional[LocalizedListing] = None
+    kn: Optional[LocalizedListing] = None
+    claims: List[ClaimItem] = Field(default_factory=list)
+    omitted_facts: List[str] = Field(default_factory=list)
+    failed_languages: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    seconds: float
+    timings: Optional[Dict[str, float]] = None
+    providers: Optional[Dict[str, str]] = None
+    cached: Optional[Dict[str, bool]] = None
+    usage: Optional[Dict[str, Any]] = None
+    self_check: Optional[Dict[str, Any]] = None
+    model: str
+
+
+def _append_timing_log(entry: Dict[str, Any]) -> None:
+    out_dir = Path(__file__).resolve().parent / "outputs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log_path = out_dir / "timing_log.jsonl"
+    with log_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry) + "\n")
+
+
+def _load_mock_listing(facts: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    out_dir = Path(__file__).resolve().parent / "outputs"
+    files = sorted(out_dir.glob("listing_*.json"))
+    if not files:
+        return None
+
+    fact_text = " ".join(
+        str(item.get("value", "")).lower()
+        for item in facts
+        if isinstance(item, dict) and item.get("value")
+    )
+    selected = files[0]
+    for path in files:
+        tokens = [t for t in path.stem.replace("listing_", "").split("_") if len(t) > 2]
+        if any(tok in fact_text for tok in tokens):
+            selected = path
+            break
+
+    data = json.loads(selected.read_text(encoding="utf-8"))
+    data.setdefault("providers", {"en": "mock", "hi": "mock", "kn": "mock"})
+    data.setdefault("cached", {"en": True, "hi": True, "kn": True})
+    return data
+
+
+def _mock_extracted_facts(description: str) -> List[Dict[str, Any]]:
+    return [
+        {
+            "key": "name",
+            "value": description.strip()[:60] if description.strip() else "Sample Product",
+            "source": "seller_text" if description.strip() else "vision",
+            "status": "ok",
+            "alternatives": [],
+        },
+        {
+            "key": "category",
+            "value": "Packaged Goods",
+            "source": "vision",
+            "status": "ok",
+            "alternatives": [],
+        },
+        {
+            "key": "brand",
+            "value": "",
+            "source": "vision",
+            "status": "missing",
+            "alternatives": [],
+        },
+    ]
 
 
 @app.get("/health")
@@ -74,11 +288,14 @@ async def extract_facts(payload: ExtractFactsRequest):
             detail="At least one of image_urls or description must be provided",
         )
 
+    if os.getenv("EXTRACT_MOCK", "0").strip() == "1":
+        return ExtractFactsResponse(facts=_mock_extracted_facts(description))
+
     images = await download_images(urls)
 
     try:
-        facts: List[Dict[str, Any]] = await run_in_threadpool(
-            extract_facts_from_inputs,
+        meta = await run_in_threadpool(
+            extract_facts_with_meta,
             images,
             description,
         )
@@ -89,4 +306,250 @@ async def extract_facts(payload: ExtractFactsRequest):
         logger.error("Provider extraction error (status=%s): %s", exc.status_code, exc.message)
         return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
-    return ExtractFactsResponse(facts=facts)
+    return ExtractFactsResponse(
+        facts=meta["facts"],
+        provider=meta.get("provider"),
+        model=meta.get("model"),
+        usage=meta.get("usage"),
+    )
+
+
+@app.post("/ai/packshot", response_model=PackshotResponse)
+async def create_packshot(payload: PackshotRequest):
+    """Generate a studio packshot from a product image URL, category, and style preset."""
+    image_url = (payload.image_url or "").strip()
+    category = (payload.category or "").strip()
+    style = (payload.style or DEFAULT_STYLE).strip().lower()
+
+    if not image_url:
+        raise HTTPException(status_code=400, detail="image_url must be provided")
+
+    if style not in list_styles():
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown style '{style}'. Supported styles: {', '.join(list_styles())}",
+        )
+
+    images = await download_images([image_url])
+
+    try:
+        result = await run_in_threadpool(
+            compose_packshot,
+            images[0].data,
+            category,
+            style,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (ProviderError, NotImplementedError) as exc:
+        message = getattr(exc, "message", str(exc))
+        logger.error("Packshot provider error: %s", message)
+        return JSONResponse(status_code=502, content={"detail": message})
+
+    _append_timing_log(
+        {
+            "endpoint": "/ai/packshot",
+            "provider": result.provider_name,
+            "model": result.model_name,
+            "style": result.style,
+            "category": category,
+            "upscaler": result.upscaler,
+            "used_gpu": result.used_gpu,
+            "seconds": result.seconds,
+            "pixel_test": result.pixel_test,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+
+    return PackshotResponse(
+        image_base64=base64.b64encode(result.image_bytes).decode("ascii"),
+        width=result.width,
+        height=result.height,
+        style=result.style,
+        seconds=result.seconds,
+        pixel_test=PixelTestResult(**result.pixel_test),
+        used_gpu=result.used_gpu,
+        upscaler=result.upscaler,
+        provider=result.provider_name,
+        model=result.model_name,
+        image_gen_calls=1,
+    )
+
+
+@app.post("/ai/generate-image", response_model=GenerateImageResponse)
+async def generate_image_endpoint(payload: GenerateImageRequest):
+    """Generate a 1024x1024 product image from Product Facts and verify CLIP/OCR alignment."""
+    facts = payload.facts or []
+    style = (payload.style or DEFAULT_STYLE).strip().lower()
+
+    if not facts:
+        raise HTTPException(status_code=400, detail="facts must be a non-empty list")
+
+    if style not in list_styles():
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown style '{style}'. Supported styles: {', '.join(list_styles())}",
+        )
+
+    try:
+        result = await run_in_threadpool(
+            generate_product_image,
+            facts,
+            style,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (ProviderError, NotImplementedError) as exc:
+        message = getattr(exc, "message", str(exc))
+        logger.error("Generate-image provider error: %s", message)
+        return JSONResponse(status_code=502, content={"detail": message})
+
+    _append_timing_log(
+        {
+            "endpoint": "/ai/generate-image",
+            "provider": result.provider_name,
+            "model": result.model_name,
+            "style": style,
+            "label": result.label,
+            "alignment": result.alignment,
+            "attempts_count": len(result.attempts),
+            "flagged": result.flagged,
+            "reason_codes": result.reason_codes,
+            "seconds": result.seconds,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+
+    return GenerateImageResponse(
+        image_base64=base64.b64encode(result.image_bytes).decode("ascii"),
+        label="ai-generated",
+        alignment=AlignmentResult(**result.alignment),
+        attempts=[AttemptRecord(**a) for a in result.attempts],
+        flagged=result.flagged,
+        reason_codes=result.reason_codes,
+        seconds=result.seconds,
+        provider=result.provider_name,
+        model=result.model_name,
+        image_gen_calls=len(result.attempts),
+    )
+
+
+@app.post("/ai/listing", response_model=ListingResponse)
+async def create_listing(payload: ListingRequest):
+    """Generate a verified English listing from facts and translate it to Hindi and Kannada."""
+    facts = payload.facts or []
+    if not facts:
+        raise HTTPException(status_code=400, detail="facts must be a non-empty list")
+
+    if os.getenv("LISTING_MOCK", "0").strip() == "1":
+        mock_data = _load_mock_listing(facts)
+        if mock_data is None:
+            raise HTTPException(
+                status_code=500,
+                detail="LISTING_MOCK=1 is set, but no ai/outputs/listing_*.json file was found.",
+            )
+        return ListingResponse(**mock_data)
+
+    try:
+        result = await run_in_threadpool(generate_multilingual_listing, facts)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ProviderError as exc:
+        status = 429 if exc.status_code == 429 else 502
+        logger.error("Listing provider error (status=%s): %s", status, exc.message)
+        return JSONResponse(status_code=status, content={"detail": exc.message})
+
+    _append_timing_log(
+        {
+            "endpoint": "/ai/listing",
+            "model": result["model"],
+            "omitted_facts": result["omitted_facts"],
+            "failed_languages": result.get("failed_languages", []),
+            "timings": result.get("timings"),
+            "self_check": result.get("self_check"),
+            "seconds": result["seconds"],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+
+    return ListingResponse(**result)
+
+
+@app.post("/ai/fidelity", response_model=FidelityResponse)
+async def fidelity_check_endpoint(payload: FidelityRequest):
+    """Compare output image against source photo across OCR text, DINOv2 shape, and CIEDE2000 colour."""
+    source_url = (payload.source_url or "").strip()
+    output_url = (payload.output_url or "").strip()
+    if not source_url or not output_url:
+        raise HTTPException(status_code=400, detail="Both source_url and output_url are required")
+
+    downloaded = await download_images([source_url, output_url])
+    result = await run_in_threadpool(check_fidelity, downloaded[0].data, downloaded[1].data)
+
+    _append_timing_log(
+        {
+            "endpoint": "/ai/fidelity",
+            "passed": result["passed"],
+            "reason_codes": result["reason_codes"],
+            "text_similarity": result["text_similarity"],
+            "shape_similarity": result["shape_similarity"],
+            "colour_delta_e": result["colour_delta_e"],
+            "seconds": result["seconds"],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+
+    return FidelityResponse(**result)
+
+
+@app.post("/ai/authenticity", response_model=AuthenticityResponse)
+async def authenticity_check_endpoint(request: Request):
+    """Assess image realism vs AI generation via multipart upload or JSON {image_url}."""
+    content_type = (request.headers.get("content-type") or "").lower()
+    image_bytes: Optional[bytes] = None
+
+    if "multipart/form-data" in content_type:
+        form = await request.form()
+        uploaded = form.get("image") or form.get("file")
+        if uploaded is not None and hasattr(uploaded, "read"):
+            image_bytes = await uploaded.read()
+        else:
+            url_val = form.get("image_url")
+            if isinstance(url_val, str) and url_val.strip():
+                downloaded = await download_images([url_val.strip()])
+                image_bytes = downloaded[0].data
+    else:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        image_url = str(body.get("image_url", "")).strip() if isinstance(body, dict) else ""
+        if image_url:
+            downloaded = await download_images([image_url])
+            image_bytes = downloaded[0].data
+
+    if not image_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide multipart file ('image' or 'file') or JSON {'image_url': '...'}",
+        )
+
+    try:
+        result = await run_in_threadpool(check_authenticity, image_bytes)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("Authenticity check failed: %s", exc)
+        raise HTTPException(status_code=400, detail=f"Invalid image or authenticity failure: {exc}") from exc
+
+    _append_timing_log(
+        {
+            "endpoint": "/ai/authenticity",
+            "score": result["score"],
+            "verdict": result["verdict"],
+            "seconds": result["seconds"],
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+
+    return AuthenticityResponse(**result)

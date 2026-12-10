@@ -31,9 +31,14 @@ export function formatStageLabel(stage) {
   if (!stage) return "Starting";
   const labels = {
     queued: "Queued",
+    uploading: "Uploading",
+    facts: "Extracting facts",
     extracting_facts: "Extracting facts",
+    branches: "Generating image & listing",
+    saving: "Saving results",
     saving_facts: "Saving facts",
     completed: "Completed",
+    partial: "Completed (partial)",
     failed: "Failed",
   };
   if (labels[stage]) return labels[stage];

@@ -6,10 +6,32 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 class ProviderError(Exception):
     """Base error raised by AI providers when upstream calls fail."""
 
-    def __init__(self, status_code: int, message: str) -> None:
+    def __init__(self, status_code: int, message: str, is_quota_error: bool = False) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.message = message
+        self.is_quota_error = is_quota_error
+
+
+def is_quota_or_credit_error(exc: Exception) -> bool:
+    if getattr(exc, "is_quota_error", False):
+        return True
+    code = getattr(exc, "status_code", None)
+    if code in (402, 429):
+        return True
+    msg = str(exc).lower()
+    return any(
+        term in msg
+        for term in (
+            "quota",
+            "credit",
+            "billing",
+            "insufficient_quota",
+            "rate limit",
+            "resource_exhausted",
+            "429",
+        )
+    )
 
 
 @dataclass

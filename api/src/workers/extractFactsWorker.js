@@ -1,12 +1,21 @@
 import { Worker } from "bullmq";
 import { env } from "../config/env.js";
 import { createRedisConnection } from "../config/redis.js";
+import { uploadImageBuffer } from "../config/cloudinary.js";
 import { Product } from "../models/Product.js";
 import { Job } from "../models/Job.js";
+import { Image } from "../models/Image.js";
+import { Listing } from "../models/Listing.js";
+import { TrustCard } from "../models/TrustCard.js";
 import { EXTRACT_FACTS_QUEUE } from "../queues/extractFactsQueue.js";
 
 const VALID_SOURCES = new Set(["seller_text", "ocr", "vision"]);
 const VALID_STATUSES = new Set(["ok", "conflicted", "missing"]);
+const AI_TIMEOUT_MS = 120_000;
+
+function roundSeconds(ms) {
+  return Math.round((ms / 1000) * 1000) / 1000;
+}
 
 function normalizeFacts(rawFacts) {
   if (!Array.isArray(rawFacts)) return [];
@@ -21,54 +30,480 @@ function normalizeFacts(rawFacts) {
     }));
 }
 
-async function updateJobState(jobId, bullJob, stage, progress, error = null) {
-  await Job.findByIdAndUpdate(jobId, { stage, progress, error });
-  if (bullJob) {
-    await bullJob.updateProgress(progress);
-  }
+function extractFactCategory(facts, fallbackCategory = "") {
+  const catFact = facts.find(
+    (f) => f.key === "category" && f.status !== "missing" && typeof f.value === "string" && f.value.trim()
+  );
+  return catFact ? catFact.value.trim() : fallbackCategory;
 }
 
-async function processExtractFacts(bullJob) {
-  const { productId, jobId, imageUrls = [], description = "", category = "" } = bullJob.data;
-
+async function callAiEndpoint(path, body) {
+  const url = `${env.AI_SERVICE_URL}${path}`;
+  let response;
   try {
-    await Product.findByIdAndUpdate(productId, { status: "processing" });
-    await updateJobState(jobId, bullJob, "extracting_facts", 10);
-
-    const response = await fetch(`${env.AI_SERVICE_URL}/ai/extract-facts`, {
+    response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "ngrok-skip-browser-warning": "true",
       },
-      body: JSON.stringify({ imageUrls, description, category }),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
     });
+  } catch (err) {
+    const causeMsg = err?.cause?.code || err?.cause?.message || err?.message || String(err);
+    throw new Error(`Cannot reach AI service at ${url} (${causeMsg})`);
+  }
 
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      throw new Error(
-        `AI service responded with status ${response.status}${text ? `: ${text.slice(0, 300)}` : ""}`
-      );
+  if (!response.ok) {
+    let detail = "";
+    const text = await response.text().catch(() => "");
+    if (text) {
+      try {
+        const parsed = JSON.parse(text);
+        detail = parsed?.detail || parsed?.error || text.slice(0, 300);
+      } catch {
+        detail = text.slice(0, 300);
+      }
+    }
+    throw new Error(
+      `AI ${path} failed with HTTP ${response.status}${detail ? `: ${detail}` : ""}`
+    );
+  }
+
+  return response.json();
+}
+
+async function updateJobState(jobId, bullJob, fields) {
+  await Job.findByIdAndUpdate(jobId, fields);
+  if (bullJob && typeof fields.progress === "number") {
+    await bullJob.updateProgress(fields.progress);
+  }
+}
+
+async function runAuthenticityForImage(imageUrl) {
+  try {
+    const authResp = await callAiEndpoint("/ai/authenticity", { image_url: imageUrl });
+    let heatmapUrl = null;
+    if (authResp?.heatmap_base64) {
+      const heatmapBuf = Buffer.from(authResp.heatmap_base64, "base64");
+      heatmapUrl = await uploadImageBuffer(heatmapBuf, "catalog-genius/heatmaps");
+    }
+    return {
+      score: authResp?.score ?? null,
+      verdict: authResp?.verdict || "inconclusive",
+      reasons: Array.isArray(authResp?.reasons) ? authResp.reasons : [],
+      heatmapUrl,
+      exif: authResp?.exif || null,
+      seconds: authResp?.seconds ?? null,
+    };
+  } catch (err) {
+    console.warn(`Authenticity check warning for ${imageUrl}: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
+function extractUsageCounts(usageObj) {
+  if (!usageObj || typeof usageObj !== "object") {
+    return { calls: 0, inputTokens: 0, outputTokens: 0 };
+  }
+  const inputTokens = Number(usageObj.input_tokens ?? usageObj.prompt_tokens ?? 0) || 0;
+  const outputTokens = Number(usageObj.output_tokens ?? usageObj.completion_tokens ?? 0) || 0;
+  return { calls: 1, inputTokens, outputTokens };
+}
+
+async function runImageBranch({ productId, imageUrls, facts, category }) {
+  const t0 = Date.now();
+  let gpuSeconds = 0;
+  let imageGenCalls = 0;
+  try {
+    const hasPhotos = Array.isArray(imageUrls) && imageUrls.length > 0;
+    if (hasPhotos) {
+      let packshot = await callAiEndpoint("/ai/packshot", {
+        image_url: imageUrls[0],
+        category,
+        style: "studio_white",
+      });
+      gpuSeconds += Number(packshot?.seconds || 0);
+      imageGenCalls += Number(packshot?.image_gen_calls ?? 1);
+      if (!packshot?.image_base64) {
+        throw new Error("AI /ai/packshot did not return image_base64");
+      }
+      let buffer = Buffer.from(packshot.image_base64, "base64");
+      let url = await uploadImageBuffer(buffer, "catalog-genius/packshots");
+
+      let fidelity = await callAiEndpoint("/ai/fidelity", {
+        source_url: imageUrls[0],
+        output_url: url,
+      });
+      gpuSeconds += Number(fidelity?.seconds || 0);
+
+      if (!fidelity?.passed) {
+        packshot = await callAiEndpoint("/ai/packshot", {
+          image_url: imageUrls[0],
+          category,
+          style: "wooden_table",
+        });
+        gpuSeconds += Number(packshot?.seconds || 0);
+        imageGenCalls += Number(packshot?.image_gen_calls ?? 1);
+        if (!packshot?.image_base64) {
+          throw new Error("AI /ai/packshot retry did not return image_base64");
+        }
+        buffer = Buffer.from(packshot.image_base64, "base64");
+        url = await uploadImageBuffer(buffer, "catalog-genius/packshots");
+
+        fidelity = await callAiEndpoint("/ai/fidelity", {
+          source_url: imageUrls[0],
+          output_url: url,
+        });
+        gpuSeconds += Number(fidelity?.seconds || 0);
+      }
+
+      const authenticity = await runAuthenticityForImage(url);
+      gpuSeconds += Number(authenticity?.seconds || 0);
+      const reasonCodes = !fidelity?.passed && Array.isArray(fidelity?.reason_codes)
+        ? fidelity.reason_codes
+        : [];
+
+      return {
+        ok: true,
+        seconds: roundSeconds(Date.now() - t0),
+        gpuSeconds: Number(gpuSeconds.toFixed(3)),
+        imageGenCalls,
+        imageDoc: {
+          productId,
+          role: "packshot",
+          url,
+          label: "enhanced",
+          pixel_test: packshot.pixel_test || null,
+          alignment: null,
+          fidelity: fidelity || null,
+          authenticity,
+          flagged: !fidelity?.passed,
+          reason_codes: reasonCodes,
+        },
+      };
     }
 
-    await updateJobState(jobId, bullJob, "saving_facts", 70);
+    const generated = await callAiEndpoint("/ai/generate-image", {
+      facts,
+      style: "studio_white",
+    });
+    imageGenCalls += Number(generated?.image_gen_calls ?? generated?.attempts?.length ?? 1);
+    if (!generated?.image_base64) {
+      throw new Error("AI /ai/generate-image did not return image_base64");
+    }
+    const buffer = Buffer.from(generated.image_base64, "base64");
+    const url = await uploadImageBuffer(buffer, "catalog-genius/generated");
+    const authenticity = await runAuthenticityForImage(url);
+    gpuSeconds += Number(authenticity?.seconds || 0);
 
-    const data = await response.json();
-    const facts = normalizeFacts(data.facts);
+    return {
+      ok: true,
+      seconds: roundSeconds(Date.now() - t0),
+      gpuSeconds: Number(gpuSeconds.toFixed(3)),
+      imageGenCalls,
+      imageDoc: {
+        productId,
+        role: "generated",
+        url,
+        label: "ai-generated",
+        pixel_test: null,
+        alignment: generated.alignment || null,
+        fidelity: null,
+        authenticity,
+        flagged: Boolean(generated.flagged),
+        reason_codes: Array.isArray(generated.reason_codes) ? generated.reason_codes : [],
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      seconds: roundSeconds(Date.now() - t0),
+      gpuSeconds: Number(gpuSeconds.toFixed(3)),
+      imageGenCalls,
+      error: `Image branch failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+async function runTextBranch({ productId, facts }) {
+  const t0 = Date.now();
+  try {
+    const listingResp = await callAiEndpoint("/ai/listing", { facts });
+    if (!listingResp?.en || typeof listingResp.en !== "object") {
+      throw new Error("AI /ai/listing missing 'en' listing");
+    }
+
+    const listingDocs = [];
+    const missingLangs = [];
+    const claims = Array.isArray(listingResp?.claims) ? listingResp.claims : [];
+    for (const lang of ["en", "hi", "kn"]) {
+      const block = listingResp?.[lang];
+      if (!block || typeof block !== "object") {
+        missingLangs.push(lang);
+        continue;
+      }
+      listingDocs.push({
+        productId,
+        lang,
+        title: String(block.title || ""),
+        bullets: Array.isArray(block.bullets) ? block.bullets : [],
+        description: String(block.description || ""),
+        attributes: block.attributes && typeof block.attributes === "object" ? block.attributes : {},
+        tags: Array.isArray(block.tags) ? block.tags : [],
+        category: String(block.category || ""),
+        claims: lang === "en" ? claims : [],
+      });
+    }
+
+    const omittedFacts = Array.isArray(listingResp?.omitted_facts)
+      ? listingResp.omitted_facts.map((k) => String(k))
+      : [];
+    const failedLanguages = Array.from(
+      new Set([
+        ...(Array.isArray(listingResp?.failed_languages) ? listingResp.failed_languages.map(String) : []),
+        ...missingLangs,
+      ])
+    );
+    const warnings = Array.isArray(listingResp?.warnings)
+      ? listingResp.warnings.map((w) => String(w))
+      : [];
+
+    let llmCalls = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    const usageMap = listingResp?.usage && typeof listingResp.usage === "object" ? listingResp.usage : {};
+    for (const block of Object.values(usageMap)) {
+      const counts = extractUsageCounts(block);
+      llmCalls += counts.calls;
+      inputTokens += counts.inputTokens;
+      outputTokens += counts.outputTokens;
+    }
+
+    return {
+      ok: true,
+      seconds: roundSeconds(Date.now() - t0),
+      llmUsage: { llm_calls: llmCalls, input_tokens: inputTokens, output_tokens: outputTokens },
+      listingDocs,
+      omittedFacts,
+      failedLanguages,
+      warnings,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      seconds: roundSeconds(Date.now() - t0),
+      llmUsage: { llm_calls: 0, input_tokens: 0, output_tokens: 0 },
+      error: `Text branch failed: ${err instanceof Error ? err.message : String(err)}`,
+      failedLanguages: [],
+      warnings: [],
+    };
+  }
+}
+
+export async function processExtractFacts(bullJob) {
+  const { productId, jobId, imageUrls = [], description = "", category = "" } = bullJob.data;
+  const totalStart = Date.now();
+
+  let factsSeconds = 0;
+  let branchesSeconds = 0;
+  let savingSeconds = 0;
+
+  try {
+    // Stage 1: Facts (0 -> 25)
+    const factsStart = Date.now();
+    await Product.findByIdAndUpdate(productId, { status: "processing" });
+    await updateJobState(jobId, bullJob, {
+      status: "processing",
+      stage: "facts",
+      progress: 5,
+      error: null,
+    });
+
+    const factsResp = await callAiEndpoint("/ai/extract-facts", {
+      image_urls: imageUrls,
+      description,
+      category,
+    });
+    const facts = normalizeFacts(factsResp.facts);
+    const resolvedCategory = extractFactCategory(facts, category);
 
     await Product.findByIdAndUpdate(productId, {
       facts,
-      status: "completed",
+      ...(resolvedCategory ? { category: resolvedCategory } : {}),
     });
 
-    await updateJobState(jobId, bullJob, "completed", 100);
-    return { factCount: facts.length };
+    factsSeconds = roundSeconds(Date.now() - factsStart);
+    await updateJobState(jobId, bullJob, {
+      stage: "branches",
+      progress: 25,
+      timings: { facts: factsSeconds },
+    });
+
+    // Stage 2: Parallel image & text branches (25 -> 90)
+    const branchesStart = Date.now();
+    const [imageResult, textResult] = await Promise.all([
+      runImageBranch({
+        productId,
+        imageUrls,
+        facts,
+        category: resolvedCategory,
+      }),
+      runTextBranch({ productId, facts }),
+    ]);
+    branchesSeconds = roundSeconds(Date.now() - branchesStart);
+
+    await updateJobState(jobId, bullJob, {
+      stage: "saving",
+      progress: 90,
+      timings: {
+        facts: factsSeconds,
+        branches: branchesSeconds,
+        image_branch: imageResult.seconds,
+        text_branch: textResult.seconds,
+      },
+    });
+
+    // Stage 3: Save outputs (90 -> 100)
+    const savingStart = Date.now();
+
+    // Persist input and output images cleanly (idempotent if job retried)
+    await Image.deleteMany({ productId });
+    await TrustCard.deleteMany({ productId });
+    const docsToSave = imageUrls.map((url) => ({
+      productId,
+      role: "input",
+      url,
+      label: "original",
+      pixel_test: null,
+      alignment: null,
+      fidelity: null,
+      authenticity: null,
+      flagged: false,
+      reason_codes: [],
+    }));
+
+    if (imageResult.ok && imageResult.imageDoc) {
+      docsToSave.push(imageResult.imageDoc);
+    }
+    let insertedImages = [];
+    if (docsToSave.length > 0) {
+      insertedImages = await Image.insertMany(docsToSave);
+    }
+
+    const outputImages = insertedImages.filter((img) => img.role !== "input");
+    if (outputImages.length > 0) {
+      await TrustCard.insertMany(
+        outputImages.map((img) => ({
+          productId,
+          imageId: img._id,
+          imageUrl: img.url,
+          label: img.label,
+          fidelity: img.fidelity || null,
+          alignment: img.alignment || null,
+          authenticity: img.authenticity || null,
+          flagged: Boolean(img.flagged),
+          reason_codes: Array.isArray(img.reason_codes) ? img.reason_codes : [],
+        }))
+      );
+    }
+
+    let omittedFacts = [];
+    if (textResult.ok && textResult.listingDocs) {
+      await Listing.deleteMany({ productId });
+      await Listing.insertMany(textResult.listingDocs);
+      omittedFacts = textResult.omittedFacts;
+    }
+
+    const failedLanguages = textResult.ok ? textResult.failedLanguages || [] : [];
+    const warnings = textResult.ok ? textResult.warnings || [] : [];
+
+    const errors = [];
+    if (!imageResult.ok) errors.push(imageResult.error);
+    if (!textResult.ok) errors.push(textResult.error);
+    if (textResult.ok && failedLanguages.length > 0) {
+      errors.push(
+        `Missing translations (${failedLanguages.join(", ")})${warnings.length ? `: ${warnings.join("; ")}` : ""}`
+      );
+    }
+
+    let finalStatus = "completed";
+    let finalError = null;
+    if (!imageResult.ok && !textResult.ok) {
+      finalStatus = "failed";
+      finalError = errors.join(" | ");
+    } else if (!imageResult.ok || !textResult.ok || failedLanguages.length > 0) {
+      finalStatus = "partial";
+      finalError = errors.join(" | ");
+    }
+
+    savingSeconds = roundSeconds(Date.now() - savingStart);
+    const totalSeconds = roundSeconds(Date.now() - totalStart);
+    const timings = {
+      facts: factsSeconds,
+      branches: branchesSeconds,
+      image_branch: imageResult.seconds,
+      text_branch: textResult.seconds,
+      saving: savingSeconds,
+      total: totalSeconds,
+    };
+
+    await Product.findByIdAndUpdate(productId, {
+      status: finalStatus,
+      ...(textResult.ok
+        ? {
+            omitted_facts: omittedFacts,
+            failed_languages: failedLanguages,
+            warnings,
+          }
+        : {}),
+    });
+
+    const factsCounts = extractUsageCounts(factsResp?.usage);
+    const totalUsage = {
+      llm_calls: factsCounts.calls + (textResult.llmUsage?.llm_calls || 0),
+      input_tokens: factsCounts.inputTokens + (textResult.llmUsage?.input_tokens || 0),
+      output_tokens: factsCounts.outputTokens + (textResult.llmUsage?.output_tokens || 0),
+      image_gen_calls: imageResult.imageGenCalls || 0,
+      gpu_seconds: Number((imageResult.gpuSeconds || 0).toFixed(3)),
+    };
+
+    await updateJobState(jobId, bullJob, {
+      status: finalStatus,
+      stage: finalStatus,
+      progress: 100,
+      error: finalError,
+      failed_languages: failedLanguages,
+      warnings,
+      timings,
+      usage: totalUsage,
+    });
+
+    if (finalStatus === "failed") {
+      const err = new Error(finalError);
+      err._alreadyRecorded = true;
+      throw err;
+    }
+
+    return { status: finalStatus, timings };
   } catch (err) {
+    if (err?._alreadyRecorded) {
+      throw err;
+    }
     const message = err instanceof Error ? err.message : String(err);
+    const totalSeconds = roundSeconds(Date.now() - totalStart);
     await Product.findByIdAndUpdate(productId, { status: "failed" }).catch(() => {});
     await Job.findByIdAndUpdate(jobId, {
+      status: "failed",
       stage: "failed",
       error: message,
+      timings: {
+        facts: factsSeconds,
+        branches: branchesSeconds,
+        saving: savingSeconds,
+        total: totalSeconds,
+      },
     }).catch(() => {});
     throw err;
   }

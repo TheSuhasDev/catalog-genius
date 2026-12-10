@@ -3,10 +3,17 @@ import { createProduct, getJob, getProduct, updateProductFact } from "./api.js";
 import ListingUploadForm from "./components/ListingUploadForm.jsx";
 import JobProgress from "./components/JobProgress.jsx";
 import FactsTable from "./components/FactsTable.jsx";
+import ListingResults from "./components/ListingResults.jsx";
+import CheckImagePage from "./components/CheckImagePage.jsx";
+import VerifyPage from "./components/VerifyPage.jsx";
+import CostPanel from "./components/CostPanel.jsx";
 
 const POLL_INTERVAL_MS = 1500;
 
 export default function App() {
+  const [pathname, setPathname] = useState(() =>
+    typeof window !== "undefined" ? window.location.pathname : "/"
+  );
   const [images, setImages] = useState([]);
   const [description, setDescription] = useState("");
   const [phase, setPhase] = useState("idle"); // idle | submitting | polling | ready | error
@@ -18,6 +25,27 @@ export default function App() {
 
   const imagesRef = useRef(images);
   imagesRef.current = images;
+
+  useEffect(() => {
+    function onPopState() {
+      setPathname(window.location.pathname);
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  function navigate(targetPath) {
+    if (window.location.pathname === targetPath) return;
+    window.history.pushState({}, "", targetPath);
+    setPathname(targetPath);
+  }
+
+  const verifyMatch = pathname.match(/^\/verify\/([^/]+)$/);
+  if (verifyMatch) {
+    return <VerifyPage publicId={decodeURIComponent(verifyMatch[1])} />;
+  }
+
+  const isCheckRoute = pathname === "/check";
 
   useEffect(() => {
     return () => {
@@ -44,12 +72,19 @@ export default function App() {
           error: job.error || null,
         });
 
-        if (job.error || job.stage === "failed") {
+        const isTerminalSuccess =
+          job.status === "completed" ||
+          job.status === "partial" ||
+          job.stage === "completed" ||
+          job.stage === "partial" ||
+          job.progress === 100;
+
+        if (job.status === "failed" || job.stage === "failed") {
           setPhase("error");
           return;
         }
 
-        if (job.stage === "completed" || job.progress === 100) {
+        if (isTerminalSuccess) {
           const loadedProduct = await getProduct(productId || job.productId);
           if (cancelled) return;
           setProduct(loadedProduct);
@@ -149,51 +184,82 @@ export default function App() {
     <div className="page">
       <header className="page-header">
         <div>
-          <h1>Create listing</h1>
+          <h1>{isCheckRoute ? "Check any image" : "Create listing"}</h1>
           <p className="subtitle">
-            Upload product photos or a description to extract structured catalog facts.
+            {isCheckRoute
+              ? "Inspect any product image for AI generation probability, region heatmap, and EXIF metadata."
+              : "Upload product photos or a description to extract structured catalog facts and verified listings."}
           </p>
         </div>
-        {canReset && (
-          <button type="button" className="btn btn-secondary" onClick={handleStartOver}>
-            Start over
-          </button>
-        )}
+        <div className="header-actions">
+          <nav className="top-nav" aria-label="Main navigation">
+            <button
+              type="button"
+              className={`nav-tab ${!isCheckRoute ? "active" : ""}`}
+              onClick={() => navigate("/")}
+            >
+              Create listing
+            </button>
+            <button
+              type="button"
+              className={`nav-tab ${isCheckRoute ? "active" : ""}`}
+              onClick={() => navigate("/check")}
+            >
+              Check any image
+            </button>
+          </nav>
+          {!isCheckRoute && canReset && (
+            <button type="button" className="btn btn-secondary" onClick={handleStartOver}>
+              Start over
+            </button>
+          )}
+        </div>
       </header>
 
       <main className="page-body">
-        <ListingUploadForm
-          images={images}
-          description={description}
-          isSubmitting={phase === "submitting"}
-          disabled={phase === "polling" || phase === "ready"}
-          onAddImages={handleAddImages}
-          onRemoveImage={handleRemoveImage}
-          onDescriptionChange={setDescription}
-          onSubmit={handleSubmit}
-        />
+        {isCheckRoute ? (
+          <CheckImagePage />
+        ) : (
+          <>
+            <ListingUploadForm
+              images={images}
+              description={description}
+              isSubmitting={phase === "submitting"}
+              disabled={phase === "polling" || phase === "ready"}
+              onAddImages={handleAddImages}
+              onRemoveImage={handleRemoveImage}
+              onDescriptionChange={setDescription}
+              onSubmit={handleSubmit}
+            />
 
-        {(phase === "submitting" || phase === "polling" || (phase === "error" && !submitError)) && (
-          <JobProgress
-            stage={phase === "submitting" ? "uploading" : jobState.stage}
-            progress={phase === "submitting" ? 5 : jobState.progress}
-            error={jobState.error}
-            isPolling={phase === "polling"}
-            onRetry={handleSubmit}
-          />
-        )}
+            {(phase === "submitting" || phase === "polling" || (phase === "error" && !submitError)) && (
+              <JobProgress
+                stage={phase === "submitting" ? "uploading" : jobState.stage}
+                progress={phase === "submitting" ? 5 : jobState.progress}
+                error={jobState.error}
+                isPolling={phase === "polling"}
+                onRetry={handleSubmit}
+              />
+            )}
 
-        {phase === "error" && submitError && (
-          <section className="card error-banner" role="alert">
-            <span className="error-text">{submitError}</span>
-            <button type="button" className="btn btn-secondary" onClick={handleSubmit}>
-              Try again
-            </button>
-          </section>
-        )}
+            {phase === "error" && submitError && (
+              <section className="card error-banner" role="alert">
+                <span className="error-text">{submitError}</span>
+                <button type="button" className="btn btn-secondary" onClick={handleSubmit}>
+                  Try again
+                </button>
+              </section>
+            )}
 
-        {phase === "ready" && product && (
-          <FactsTable product={product} onSaveFact={handleSaveFact} />
+            {phase === "ready" && product && (
+              <div className="results-grid">
+                <FactsTable product={product} onSaveFact={handleSaveFact} />
+                <ListingResults product={product} jobError={jobState.error} />
+              </div>
+            )}
+
+            <CostPanel refreshKey={phase === "ready" ? productId || 1 : 0} />
+          </>
         )}
       </main>
     </div>

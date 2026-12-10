@@ -12,9 +12,12 @@ __pycache__/
 venv
 .venv
 
-# Data folders
+# Data & output folders
 datasets/
 testset/
+outputs/
+cache/
+models/
 
 # Build artifacts & logs
 dist/

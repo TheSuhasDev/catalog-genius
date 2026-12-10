@@ -29,9 +29,12 @@ const productSchema = new mongoose.Schema(
     inputImages: { type: [String], default: [] },
     description: { type: String, default: "" },
     facts: { type: [factSchema], default: [] },
+    omitted_facts: { type: [String], default: [] },
+    failed_languages: { type: [String], default: [] },
+    warnings: { type: [String], default: [] },
     status: {
       type: String,
-      enum: ["pending", "processing", "completed", "failed"],
+      enum: ["pending", "processing", "completed", "partial", "failed"],
       default: "pending",
     },
   },

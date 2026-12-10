@@ -1,10 +1,13 @@
+import hashlib
 import io
+import time
 from typing import Any, Dict, List, Optional, Set
 
 import httpx
 from fastapi import HTTPException
 from PIL import Image
 
+from llm_cache import get_cached_response, log_usage, make_cache_key, set_cached_response
 from ocr_client import extract_ocr_lines
 from providers.base import ImageInput, ProviderError, TextVisionProvider
 from providers.factory import get_text_vision_provider
@@ -139,8 +142,10 @@ Rules:
    - "vision": directly observed visually in the provided images.
 3. Visual inference & strict anti-hallucination:
    - When images are provided, you MAY identify the item's obvious "name" and infer "category" and "colours" from what is clearly visible (for example, a photo of an apple has category "Fruit" and colours ["red"]).
+   - For "brand", extract the FULL brand name exactly as written (for example "Surya Spices", never shorten to a single word).
    - You MUST NEVER guess "brand", weight, size, material, or other "specs" or "variants" that you cannot clearly see or read in the image, OCR text, or seller description.
    - Keep status "missing" with value "" for "brand" whenever no brand is clearly visible in the image or written in the OCR text or seller description.
+   - If no images are provided (text-only input), NEVER create a "visible_text" fact.
 4. If two sources disagree on the same key (for example seller_text says "200 g" and ocr/vision says "100 g"), set "status": "conflicted", put one value in "value" (with its "source"), and put the disagreeing value(s) in "alternatives" each with its "source".
 5. If a key is not present in any available source:
    - For "name", "category", or "brand": include it with "value": "", "status": "missing", "alternatives": [].
@@ -209,6 +214,8 @@ def normalize_extracted_facts(
         key = str(item.get("key", "")).strip()
         if key not in CANONICAL_KEYS:
             continue
+        if not has_images and key == "visible_text":
+            continue
 
         val = item.get("value")
         src = item.get("source")
@@ -268,23 +275,53 @@ def normalize_extracted_facts(
     return [by_key[k] for k in CANONICAL_KEYS if k in by_key]
 
 
-def extract_facts_from_inputs(
+def extract_facts_with_meta(
     images: List[ImageInput],
     description: str,
     provider: Optional[TextVisionProvider] = None,
-) -> List[Dict[str, Any]]:
-    """Run optional OCR + configured TextVisionProvider and normalize facts."""
+) -> Dict[str, Any]:
+    """Run optional OCR + Gemini TextVisionProvider (cached) and normalize facts plus usage metadata."""
     seller_text = description.strip()
     ocr_lines = extract_ocr_lines([img.data for img in images]) if images else []
 
-    active_provider = provider or get_text_vision_provider()
+    # Facts extraction stays on Gemini unless an explicit test provider is passed
+    active_provider = provider or get_text_vision_provider("gemini")
+    provider_name = getattr(active_provider, "provider_name", "gemini")
+    model_name = getattr(active_provider, "model_name", type(active_provider).__name__)
+
     prompt = build_extraction_prompt(
         seller_text=seller_text,
         ocr_lines=ocr_lines,
         has_images=len(images) > 0,
     )
 
-    raw_result = active_provider.extract_json(prompt=prompt, images=images)
+    image_hashes = [hashlib.sha256(img.data).hexdigest() for img in images]
+    cache_key = make_cache_key(
+        provider=provider_name,
+        model=model_name,
+        task="extract_facts",
+        input_data={"prompt": prompt, "image_hashes": image_hashes},
+    )
+
+    t0 = time.perf_counter()
+    raw_result = get_cached_response(cache_key) if provider is None else None
+    usage: Optional[Dict[str, int]] = None
+    cached = False
+    if raw_result is not None:
+        cached = True
+        log_usage(provider_name, model_name, "extract_facts", cached=True, seconds=time.perf_counter() - t0)
+    else:
+        raw_result = active_provider.extract_json(prompt=prompt, images=images)
+        usage = getattr(active_provider, "last_usage", None)
+        if not isinstance(raw_result, dict) or not isinstance(raw_result.get("facts"), list):
+            raise ProviderError(
+                status_code=502,
+                message="Provider response JSON did not contain a valid 'facts' list.",
+            )
+        if provider is None:
+            set_cached_response(cache_key, raw_result)
+        log_usage(provider_name, model_name, "extract_facts", cached=False, seconds=time.perf_counter() - t0)
+
     raw_facts = raw_result.get("facts")
     if not isinstance(raw_facts, list):
         raise ProviderError(
@@ -292,9 +329,25 @@ def extract_facts_from_inputs(
             message="Provider response JSON did not contain a valid 'facts' list.",
         )
 
-    return normalize_extracted_facts(
+    facts = normalize_extracted_facts(
         raw_facts=raw_facts,
         has_images=len(images) > 0,
         has_seller_text=bool(seller_text),
         has_ocr_text=bool(ocr_lines),
     )
+    return {
+        "facts": facts,
+        "provider": provider_name,
+        "model": model_name,
+        "usage": usage,
+        "cached": cached,
+    }
+
+
+def extract_facts_from_inputs(
+    images: List[ImageInput],
+    description: str,
+    provider: Optional[TextVisionProvider] = None,
+) -> List[Dict[str, Any]]:
+    """Run optional OCR + Gemini TextVisionProvider (cached) and normalize facts."""
+    return extract_facts_with_meta(images, description, provider=provider)["facts"]
