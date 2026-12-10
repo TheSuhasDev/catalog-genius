@@ -173,7 +173,8 @@ def _build_reasons(
     exif_info: Dict[str, Any],
 ) -> List[str]:
     verdict_text = verdict.replace("_", " ")
-    s1 = f"The authenticity model scored this image at {score:.2f} ({verdict_text})."
+    pct = int(round(score * 100))
+    s1 = f"Whole-image AI likelihood is {pct}% ({verdict_text}; score {score:.2f} on 0-1 scale)."
 
     top_indices = np.argsort(tile_scores)[::-1][:3]
     seen_pos: List[str] = []
@@ -183,10 +184,28 @@ def _build_reasons(
             seen_pos.append(pos)
     pos_text = " and ".join(seen_pos[:2])
     peak_tile = float(tile_scores[int(top_indices[0])])
-    if score >= 0.35:
-        s2 = f"The most suspicious local patches are in the {pos_text} regions (peak tile score {peak_tile:.2f})."
+    exceed_ai_count = int(np.sum(tile_scores > 0.65))
+    inconclusive_count = int(np.sum((tile_scores >= 0.35) & (tile_scores <= 0.65)))
+
+    if peak_tile > 0.65:
+        s2 = (
+            f"Localized patch warning: {exceed_ai_count} tile(s) exceed the 0.65 AI threshold, "
+            f"peaking in the {pos_text} region(s) at {peak_tile:.2f}."
+        )
+    elif peak_tile >= 0.35:
+        s2 = (
+            f"Elevated regional signal ({inconclusive_count} tile(s) in 0.35-0.65 inconclusive band), "
+            f"highest in the {pos_text} region(s) at {peak_tile:.2f}."
+        )
+    elif score >= 0.35:
+        s2 = (
+            f"Whole-image composition triggers the detector (score {score:.2f}), while all 36 small tiles stay below 0.35 "
+            f"(highest regional tile {peak_tile:.2f} in {pos_text})."
+        )
     else:
-        s2 = f"All 36 image regions appear consistent with real photography (highest regional tile score {peak_tile:.2f} in {pos_text})."
+        s2 = (
+            f"All 36 image regions score below 0.35 (highest regional tile score {peak_tile:.2f} in {pos_text})."
+        )
 
     if exif_info.get("has_camera_exif"):
         cam_parts = [p for p in (exif_info.get("make"), exif_info.get("model")) if p]
@@ -194,7 +213,7 @@ def _build_reasons(
     else:
         s3 = "No camera EXIF metadata was found (common in AI outputs, web downloads, and re-saved images)."
 
-    s4 = "Note: Automated AI detectors are imperfect and should be used alongside product-fact and source checks."
+    s4 = "Note: Automated AI detectors are imperfect and should be read alongside fidelity and source checks."
     return [s1, s2, s3, s4]
 
 
@@ -233,6 +252,8 @@ def check_authenticity(image_bytes: bytes) -> Dict[str, Any]:
     reasons = _build_reasons(overall_score, verdict, tile_scores, tile_labels, exif_info)
 
     elapsed = round(time.perf_counter() - t0, 3)
+    peak_idx = int(np.argmax(tile_scores))
+    peak_score = round(float(tile_scores[peak_idx]), 4)
     logger.info("Authenticity check finished in %.3fs (score=%.4f, verdict=%s)", elapsed, overall_score, verdict)
 
     return {
@@ -241,5 +262,10 @@ def check_authenticity(image_bytes: bytes) -> Dict[str, Any]:
         "heatmap_base64": heatmap_base64,
         "reasons": reasons,
         "exif": exif_info,
+        "peak_tile": {
+            "score": peak_score,
+            "region": tile_labels[peak_idx],
+            "exceeds_ai_threshold": peak_score > 0.65,
+        },
         "seconds": elapsed,
     }

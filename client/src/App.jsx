@@ -3,19 +3,21 @@ import {
   createProduct,
   getJob,
   getProduct,
+  patchListing,
+  regenerateProductImage,
   regenerateProductListing,
   retryListingLanguage,
   updateProductFact,
 } from "./api.js";
 import ListingUploadForm from "./components/ListingUploadForm.jsx";
 import JobProgress from "./components/JobProgress.jsx";
-import FactsTable from "./components/FactsTable.jsx";
-import ListingResults from "./components/ListingResults.jsx";
+import ResultsWorkspace from "./components/ResultsWorkspace.jsx";
+import MyListingsPage from "./components/MyListingsPage.jsx";
 import CheckImagePage from "./components/CheckImagePage.jsx";
 import VerifyPage from "./components/VerifyPage.jsx";
 import CostPanel from "./components/CostPanel.jsx";
 
-const POLL_INTERVAL_MS = 1500;
+const POLL_INTERVAL_MS = 1200;
 
 export default function App() {
   const [pathname, setPathname] = useState(() =>
@@ -26,10 +28,11 @@ export default function App() {
   const [phase, setPhase] = useState("idle"); // idle | submitting | polling | ready | error
   const [jobId, setJobId] = useState(null);
   const [productId, setProductId] = useState(null);
-  const [jobState, setJobState] = useState({ stage: "queued", progress: 0, error: null });
+  const [jobState, setJobState] = useState({ stage: "queued", progress: 0, steps: [], error: null });
   const [product, setProduct] = useState(null);
   const [submitError, setSubmitError] = useState("");
   const [regenerating, setRegenerating] = useState(false);
+  const [regeneratingImage, setRegeneratingImage] = useState(false);
 
   const imagesRef = useRef(images);
   imagesRef.current = images;
@@ -54,6 +57,7 @@ export default function App() {
   }
 
   const isCheckRoute = pathname === "/check";
+  const isMyListingsRoute = pathname === "/my-listings";
 
   useEffect(() => {
     return () => {
@@ -68,6 +72,7 @@ export default function App() {
 
     let cancelled = false;
     let timerId = null;
+    let lastBranchSig = "";
 
     async function pollOnce() {
       try {
@@ -77,6 +82,7 @@ export default function App() {
         setJobState({
           stage: job.stage || "queued",
           progress: job.progress ?? 0,
+          steps: Array.isArray(job.steps) ? job.steps : [],
           error: job.error || null,
         });
 
@@ -92,12 +98,26 @@ export default function App() {
           return;
         }
 
+        const pid = productId || job.productId;
+        const rb = job.readyBranches || {};
+        const branchSig = `${Boolean(rb.facts)}-${Boolean(rb.image)}-${Boolean(rb.listing)}`;
+
         if (isTerminalSuccess) {
-          const loadedProduct = await getProduct(productId || job.productId);
+          const loadedProduct = await getProduct(pid);
           if (cancelled) return;
           setProduct(loadedProduct);
           setPhase("ready");
           return;
+        }
+
+        if (pid && (rb.facts || rb.image || rb.listing) && branchSig !== lastBranchSig) {
+          lastBranchSig = branchSig;
+          try {
+            const partialProduct = await getProduct(pid);
+            if (!cancelled) setProduct(partialProduct);
+          } catch {
+            // Keep polling even if transient partial read fails
+          }
         }
 
         timerId = window.setTimeout(pollOnce, POLL_INTERVAL_MS);
@@ -145,7 +165,7 @@ export default function App() {
     setProduct(null);
     setJobId(null);
     setProductId(null);
-    setJobState({ stage: "queued", progress: 0, error: null });
+    setJobState({ stage: "queued", progress: 0, steps: [], error: null });
     setPhase("submitting");
 
     try {
@@ -199,6 +219,42 @@ export default function App() {
     }
   }
 
+  async function handleRegenerateImage(style = "studio_white") {
+    if (!productId) return;
+    setRegeneratingImage(true);
+    try {
+      await regenerateProductImage(productId, style);
+      const refreshed = await getProduct(productId);
+      setProduct(refreshed);
+    } finally {
+      setRegeneratingImage(false);
+    }
+  }
+
+  async function handleSaveListingEdit(listingId, updates) {
+    await patchListing(listingId, updates);
+    if (productId) {
+      const refreshed = await getProduct(productId);
+      setProduct(refreshed);
+    }
+  }
+
+  async function handleOpenSavedProduct(savedProductId) {
+    setSubmitError("");
+    setJobId(null);
+    setProductId(savedProductId);
+    setJobState({ stage: "completed", progress: 100, steps: [], error: null });
+    navigate("/");
+    try {
+      const loaded = await getProduct(savedProductId);
+      setProduct(loaded);
+      setPhase("ready");
+    } catch (err) {
+      setSubmitError(err.message || "Failed to open listing.");
+      setPhase("error");
+    }
+  }
+
   function handleStartOver() {
     for (const item of images) {
       URL.revokeObjectURL(item.previewUrl);
@@ -208,7 +264,7 @@ export default function App() {
     setPhase("idle");
     setJobId(null);
     setProductId(null);
-    setJobState({ stage: "queued", progress: 0, error: null });
+    setJobState({ stage: "queued", progress: 0, steps: [], error: null });
     setProduct(null);
     setSubmitError("");
   }
@@ -222,10 +278,18 @@ export default function App() {
     <div className="page">
       <header className="page-header">
         <div>
-          <h1>{isCheckRoute ? "Check any image" : "Create listing"}</h1>
+          <h1>
+            {isCheckRoute
+              ? "Check any image"
+              : isMyListingsRoute
+              ? "My listings"
+              : "Create listing"}
+          </h1>
           <p className="subtitle">
             {isCheckRoute
               ? "Inspect any product image for AI generation probability, region heatmap, and EXIF metadata."
+              : isMyListingsRoute
+              ? "Reopen generated products, review audit scores, and download updated packs."
               : "Upload product photos or a description to extract structured catalog facts and verified listings."}
           </p>
         </div>
@@ -233,10 +297,17 @@ export default function App() {
           <nav className="top-nav" aria-label="Main navigation">
             <button
               type="button"
-              className={`nav-tab ${!isCheckRoute ? "active" : ""}`}
+              className={`nav-tab ${!isCheckRoute && !isMyListingsRoute ? "active" : ""}`}
               onClick={() => navigate("/")}
             >
               Create listing
+            </button>
+            <button
+              type="button"
+              className={`nav-tab ${isMyListingsRoute ? "active" : ""}`}
+              onClick={() => navigate("/my-listings")}
+            >
+              My listings
             </button>
             <button
               type="button"
@@ -246,7 +317,7 @@ export default function App() {
               Check any image
             </button>
           </nav>
-          {!isCheckRoute && canReset && (
+          {!isCheckRoute && !isMyListingsRoute && canReset && (
             <button type="button" className="btn btn-secondary" onClick={handleStartOver}>
               Start over
             </button>
@@ -257,6 +328,8 @@ export default function App() {
       <main className="page-body">
         {isCheckRoute ? (
           <CheckImagePage />
+        ) : isMyListingsRoute ? (
+          <MyListingsPage onOpenProduct={handleOpenSavedProduct} />
         ) : (
           <>
             <ListingUploadForm
@@ -274,6 +347,7 @@ export default function App() {
               <JobProgress
                 stage={phase === "submitting" ? "uploading" : jobState.stage}
                 progress={phase === "submitting" ? 5 : jobState.progress}
+                steps={jobState.steps}
                 error={jobState.error}
                 isPolling={phase === "polling"}
                 onRetry={handleSubmit}
@@ -289,20 +363,19 @@ export default function App() {
               </section>
             )}
 
-            {phase === "ready" && product && (
-              <div className="results-grid">
-                <FactsTable
-                  product={product}
-                  onSaveFact={handleSaveFact}
-                  onRegenerateListing={handleRegenerateListing}
-                  regenerating={regenerating}
-                />
-                <ListingResults
-                  product={product}
-                  jobError={jobState.error}
-                  onRetryLanguage={handleRetryLanguage}
-                />
-              </div>
+            {(phase === "ready" || phase === "polling") && product && (
+              <ResultsWorkspace
+                product={product}
+                jobError={jobState.error}
+                isGenerating={phase === "polling"}
+                onSaveFact={handleSaveFact}
+                onRegenerateListing={handleRegenerateListing}
+                onRegenerateImage={handleRegenerateImage}
+                onRetryLanguage={handleRetryLanguage}
+                onSaveListingEdit={handleSaveListingEdit}
+                regeneratingListing={regenerating}
+                regeneratingImage={regeneratingImage}
+              />
             )}
 
             <CostPanel refreshKey={phase === "ready" ? productId || 1 : 0} />

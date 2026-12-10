@@ -113,17 +113,18 @@ function extractUsageCounts(usageObj) {
   return { calls: 1, inputTokens, outputTokens };
 }
 
-async function runImageBranch({ productId, imageUrls, facts, category }) {
+export async function runImageBranch({ productId, imageUrls, facts, category, style = "studio_white", onStep }) {
   const t0 = Date.now();
   let gpuSeconds = 0;
   let imageGenCalls = 0;
   try {
     const hasPhotos = Array.isArray(imageUrls) && imageUrls.length > 0;
     if (hasPhotos) {
+      await onStep?.("building_packshot", "running", null);
       let packshot = await callAiEndpoint("/ai/packshot", {
         image_url: imageUrls[0],
         category,
-        style: "studio_white",
+        style,
       });
       gpuSeconds += Number(packshot?.seconds || 0);
       imageGenCalls += Number(packshot?.image_gen_calls ?? 1);
@@ -139,29 +140,35 @@ async function runImageBranch({ productId, imageUrls, facts, category }) {
       });
       gpuSeconds += Number(fidelity?.seconds || 0);
 
-      if (!fidelity?.passed) {
+      // Up to 2 automatic retries if fidelity fails
+      const retryStyles = ["wooden_table", "marble_counter"];
+      let retryIdx = 0;
+      while (!fidelity?.passed && retryIdx < retryStyles.length) {
         packshot = await callAiEndpoint("/ai/packshot", {
           image_url: imageUrls[0],
           category,
-          style: "wooden_table",
+          style: retryStyles[retryIdx],
         });
         gpuSeconds += Number(packshot?.seconds || 0);
         imageGenCalls += Number(packshot?.image_gen_calls ?? 1);
-        if (!packshot?.image_base64) {
-          throw new Error("AI /ai/packshot retry did not return image_base64");
+        if (packshot?.image_base64) {
+          buffer = Buffer.from(packshot.image_base64, "base64");
+          url = await uploadImageBuffer(buffer, "catalog-genius/packshots");
+          fidelity = await callAiEndpoint("/ai/fidelity", {
+            source_url: imageUrls[0],
+            output_url: url,
+          });
+          gpuSeconds += Number(fidelity?.seconds || 0);
         }
-        buffer = Buffer.from(packshot.image_base64, "base64");
-        url = await uploadImageBuffer(buffer, "catalog-genius/packshots");
-
-        fidelity = await callAiEndpoint("/ai/fidelity", {
-          source_url: imageUrls[0],
-          output_url: url,
-        });
-        gpuSeconds += Number(fidelity?.seconds || 0);
+        retryIdx += 1;
       }
 
+      await onStep?.("building_packshot", "done", roundSeconds(Date.now() - t0));
+      await onStep?.("checking_authenticity", "running", null);
       const authenticity = await runAuthenticityForImage(url);
       gpuSeconds += Number(authenticity?.seconds || 0);
+      await onStep?.("checking_authenticity", authenticity ? "done" : "partial", authenticity?.seconds ?? null);
+
       const reasonCodes = !fidelity?.passed && Array.isArray(fidelity?.reason_codes)
         ? fidelity.reason_codes
         : [];
@@ -186,9 +193,10 @@ async function runImageBranch({ productId, imageUrls, facts, category }) {
       };
     }
 
+    await onStep?.("building_packshot", "running", null);
     const generated = await callAiEndpoint("/ai/generate-image", {
       facts,
-      style: "studio_white",
+      style,
     });
     imageGenCalls += Number(generated?.image_gen_calls ?? generated?.attempts?.length ?? 1);
     if (!generated?.image_base64) {
@@ -196,8 +204,11 @@ async function runImageBranch({ productId, imageUrls, facts, category }) {
     }
     const buffer = Buffer.from(generated.image_base64, "base64");
     const url = await uploadImageBuffer(buffer, "catalog-genius/generated");
+    await onStep?.("building_packshot", "done", roundSeconds(Date.now() - t0));
+    await onStep?.("checking_authenticity", "running", null);
     const authenticity = await runAuthenticityForImage(url);
     gpuSeconds += Number(authenticity?.seconds || 0);
+    await onStep?.("checking_authenticity", authenticity ? "done" : "partial", authenticity?.seconds ?? null);
 
     return {
       ok: true,
@@ -218,6 +229,7 @@ async function runImageBranch({ productId, imageUrls, facts, category }) {
       },
     };
   } catch (err) {
+    await onStep?.("building_packshot", "failed", roundSeconds(Date.now() - t0));
     return {
       ok: false,
       seconds: roundSeconds(Date.now() - t0),
@@ -337,6 +349,30 @@ export async function processExtractFacts(bullJob) {
   let branchesSeconds = 0;
   let savingSeconds = 0;
 
+  const steps = [
+    { key: "reading_photo", label: imageUrls.length > 0 ? "Reading photos" : "Reading description", status: "done", seconds: 0.1 },
+    { key: "extracting_facts", label: "Extracting facts", status: "running", seconds: null },
+    { key: "building_packshot", label: imageUrls.length > 0 ? "Building packshot & fidelity" : "Generating image & alignment", status: "pending", seconds: null },
+    { key: "writing_listing", label: "Writing English listing", status: "pending", seconds: null },
+    { key: "translating", label: "Translating (HI & KN)", status: "pending", seconds: null },
+    { key: "verifying_claims", label: "Verifying claims", status: "pending", seconds: null },
+    { key: "checking_authenticity", label: "Checking authenticity", status: "pending", seconds: null },
+  ];
+
+  async function setStep(key, status, seconds = null, extraFields = {}) {
+    const target = steps.find((s) => s.key === key);
+    if (target) {
+      target.status = status;
+      if (seconds !== null && seconds !== undefined) {
+        target.seconds = seconds;
+      }
+    }
+    await updateJobState(jobId, bullJob, {
+      steps: steps.map((s) => ({ ...s })),
+      ...extraFields,
+    }).catch(() => {});
+  }
+
   try {
     // Stage 1: Facts (0 -> 25)
     const factsStart = Date.now();
@@ -345,6 +381,8 @@ export async function processExtractFacts(bullJob) {
       status: "processing",
       stage: "facts",
       progress: 5,
+      steps,
+      readyBranches: { facts: false, image: false, listing: false },
       error: null,
     });
 
@@ -362,28 +400,113 @@ export async function processExtractFacts(bullJob) {
     });
 
     factsSeconds = roundSeconds(Date.now() - factsStart);
-    await updateJobState(jobId, bullJob, {
+    await setStep("extracting_facts", "done", factsSeconds, {
       stage: "branches",
       progress: 25,
+      readyBranches: { facts: true, image: false, listing: false },
       timings: { facts: factsSeconds },
     });
 
-    // Stage 2: Parallel image & text branches (25 -> 90)
-    const branchesStart = Date.now();
-    const [imageResult, textResult] = await Promise.all([
-      runImageBranch({
+    // Save input images cleanly right away before branches resolve
+    await Image.deleteMany({ productId });
+    await TrustCard.deleteMany({ productId });
+    if (imageUrls.length > 0) {
+      await Image.insertMany(
+        imageUrls.map((url) => ({
+          productId,
+          role: "input",
+          url,
+          label: "original",
+          pixel_test: null,
+          alignment: null,
+          fidelity: null,
+          authenticity: null,
+          flagged: false,
+          reason_codes: [],
+        }))
+      );
+    }
+
+    let imageSavedEarly = false;
+    let textSavedEarly = false;
+
+    async function runImageAndPersist() {
+      const imgRes = await runImageBranch({
         productId,
         imageUrls,
         facts,
         category: resolvedCategory,
-      }),
-      runTextBranch({ productId, facts }),
+        onStep: setStep,
+      });
+      if (imgRes.ok && imgRes.imageDoc) {
+        const savedImg = await Image.create(imgRes.imageDoc);
+        await TrustCard.create({
+          productId,
+          imageId: savedImg._id,
+          imageUrl: savedImg.url,
+          label: savedImg.label,
+          fidelity: savedImg.fidelity || null,
+          alignment: savedImg.alignment || null,
+          authenticity: savedImg.authenticity || null,
+          flagged: Boolean(savedImg.flagged),
+          reason_codes: Array.isArray(savedImg.reason_codes) ? savedImg.reason_codes : [],
+        });
+        imageSavedEarly = true;
+        await updateJobState(jobId, bullJob, {
+          progress: textSavedEarly ? 90 : 60,
+          readyBranches: { facts: true, image: true, listing: textSavedEarly },
+        }).catch(() => {});
+      }
+      return imgRes;
+    }
+
+    async function runTextAndPersist() {
+      await setStep("writing_listing", "running", null);
+      await setStep("translating", "running", null);
+      await setStep("verifying_claims", "running", null);
+      const txtRes = await runTextBranch({ productId, facts });
+      if (txtRes.ok && txtRes.listingDocs) {
+        await Listing.deleteMany({ productId });
+        await Listing.insertMany(txtRes.listingDocs);
+        textSavedEarly = true;
+        await Product.findByIdAndUpdate(productId, {
+          omitted_facts: txtRes.omittedFacts,
+          failed_languages: txtRes.failedLanguages || [],
+          warnings: txtRes.warnings || [],
+          insufficientFacts: Boolean(txtRes.insufficientFacts),
+          missingDetailSuggestions: txtRes.missingDetailSuggestions || [],
+        });
+        await setStep("writing_listing", "done", txtRes.seconds);
+        await setStep("translating", (txtRes.failedLanguages || []).length > 0 ? "partial" : "done", txtRes.seconds);
+        await setStep("verifying_claims", "done", txtRes.seconds, {
+          progress: imageSavedEarly ? 90 : 60,
+          readyBranches: { facts: true, image: imageSavedEarly, listing: true },
+        });
+      } else {
+        await setStep("writing_listing", "failed", txtRes.seconds);
+        await setStep("translating", "failed", txtRes.seconds);
+        await setStep("verifying_claims", "failed", txtRes.seconds);
+      }
+      return txtRes;
+    }
+
+    // Stage 2: Parallel image & text branches (25 -> 90)
+    const branchesStart = Date.now();
+    const [imageResult, textResult] = await Promise.all([
+      runImageAndPersist(),
+      runTextAndPersist(),
     ]);
     branchesSeconds = roundSeconds(Date.now() - branchesStart);
 
     await updateJobState(jobId, bullJob, {
       stage: "saving",
       progress: 90,
+      steps: steps.map((s) => ({ ...s })),
+      readyBranches: {
+        facts: true,
+        image: Boolean(imageResult.ok),
+        listing: Boolean(textResult.ok),
+      },
       timings: {
         facts: factsSeconds,
         branches: branchesSeconds,
@@ -392,56 +515,9 @@ export async function processExtractFacts(bullJob) {
       },
     });
 
-    // Stage 3: Save outputs (90 -> 100)
+    // Stage 3: Final status & usage telemetry (90 -> 100)
     const savingStart = Date.now();
-
-    // Persist input and output images cleanly (idempotent if job retried)
-    await Image.deleteMany({ productId });
-    await TrustCard.deleteMany({ productId });
-    const docsToSave = imageUrls.map((url) => ({
-      productId,
-      role: "input",
-      url,
-      label: "original",
-      pixel_test: null,
-      alignment: null,
-      fidelity: null,
-      authenticity: null,
-      flagged: false,
-      reason_codes: [],
-    }));
-
-    if (imageResult.ok && imageResult.imageDoc) {
-      docsToSave.push(imageResult.imageDoc);
-    }
-    let insertedImages = [];
-    if (docsToSave.length > 0) {
-      insertedImages = await Image.insertMany(docsToSave);
-    }
-
-    const outputImages = insertedImages.filter((img) => img.role !== "input");
-    if (outputImages.length > 0) {
-      await TrustCard.insertMany(
-        outputImages.map((img) => ({
-          productId,
-          imageId: img._id,
-          imageUrl: img.url,
-          label: img.label,
-          fidelity: img.fidelity || null,
-          alignment: img.alignment || null,
-          authenticity: img.authenticity || null,
-          flagged: Boolean(img.flagged),
-          reason_codes: Array.isArray(img.reason_codes) ? img.reason_codes : [],
-        }))
-      );
-    }
-
-    let omittedFacts = [];
-    if (textResult.ok && textResult.listingDocs) {
-      await Listing.deleteMany({ productId });
-      await Listing.insertMany(textResult.listingDocs);
-      omittedFacts = textResult.omittedFacts;
-    }
+    const omittedFacts = textResult.ok ? textResult.omittedFacts || [] : [];
 
     const failedLanguages = textResult.ok ? textResult.failedLanguages || [] : [];
     const warnings = textResult.ok ? textResult.warnings || [] : [];

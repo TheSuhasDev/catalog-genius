@@ -87,6 +87,36 @@ export async function regenerateProductListing(productId) {
   return parseJsonResponse(response);
 }
 
+export async function regenerateProductImage(productId, style = "studio_white") {
+  const response = await fetch(
+    `${API_BASE}/api/products/${encodeURIComponent(productId)}/regenerate-image`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ style }),
+    }
+  );
+  return parseJsonResponse(response);
+}
+
+export async function patchListing(listingId, updates) {
+  const response = await fetch(
+    `${API_BASE}/api/listings/${encodeURIComponent(listingId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    }
+  );
+  return parseJsonResponse(response);
+}
+
+export async function listProducts(userId = "") {
+  const qs = userId ? `?userId=${encodeURIComponent(userId)}` : "";
+  const response = await fetch(`${API_BASE}/api/products${qs}`);
+  return parseJsonResponse(response);
+}
+
 export async function authenticateImage(file) {
   const formData = new FormData();
   formData.append("image", file);

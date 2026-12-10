@@ -105,6 +105,7 @@ class AuthenticityResponse(BaseModel):
     heatmap_base64: str
     reasons: List[str] = Field(default_factory=list)
     exif: ExifInfo
+    peak_tile: Optional[Dict[str, Any]] = None
     seconds: float
 
 

@@ -127,4 +127,69 @@ router.post("/:id/retry", async (req, res, next) => {
   }
 });
 
+router.patch("/:id", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ error: "Invalid listing id" });
+    }
+
+    const listing = await Listing.findById(id);
+    if (!listing) {
+      return res.status(404).json({ error: "Listing not found" });
+    }
+
+    const allowedFields = ["title", "bullets", "description", "tags", "category", "attributes"];
+    const previous = {};
+    const fieldsChanged = [];
+    for (const f of allowedFields) {
+      if (req.body?.[f] !== undefined) {
+        previous[f] = listing[f];
+        listing[f] = req.body[f];
+        fieldsChanged.push(f);
+      }
+    }
+
+    if (fieldsChanged.length === 0) {
+      return res.status(400).json({ error: "No editable fields supplied" });
+    }
+
+    const product = await Product.findById(listing.productId).lean();
+    if (listing.lang === "en" && product) {
+      try {
+        const verified = await callAiRetry("/ai/verify-claims", {
+          listing_en: {
+            title: listing.title,
+            bullets: listing.bullets,
+            description: listing.description,
+            attributes: listing.attributes,
+            tags: listing.tags,
+            category: listing.category,
+          },
+          facts: product.facts || [],
+        });
+        if (Array.isArray(verified?.claims)) {
+          listing.claims = verified.claims;
+        }
+      } catch (err) {
+        console.warn("Claim re-verify on edit skipped:", err instanceof Error ? err.message : String(err));
+      }
+    }
+
+    listing.editHistory = [
+      ...(Array.isArray(listing.editHistory) ? listing.editHistory : []),
+      {
+        editedAt: new Date().toISOString(),
+        fieldsChanged,
+        previous,
+      },
+    ];
+    await listing.save();
+
+    return res.json(listing);
+  } catch (err) {
+    return next(err);
+  }
+});
+
 export default router;

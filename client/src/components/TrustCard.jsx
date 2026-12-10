@@ -1,12 +1,10 @@
-import { forwardRef, useState } from "react";
+import { forwardRef, useEffect, useState } from "react";
+import { toPng } from "html-to-image";
+import QRCode from "qrcode";
 
 function labelMeta(label) {
-  if (label === "enhanced") {
-    return { text: "Enhanced", cls: "label-enhanced" };
-  }
-  if (label === "ai-generated") {
-    return { text: "AI-generated", cls: "label-ai-generated" };
-  }
+  if (label === "enhanced") return { text: "Enhanced", cls: "label-enhanced" };
+  if (label === "ai-generated") return { text: "AI-generated", cls: "label-ai-generated" };
   return { text: "Original", cls: "label-original" };
 }
 
@@ -17,7 +15,7 @@ function verdictMeta(verdict) {
 }
 
 function FixedNotice({ label }) {
-  // This notice is permanent and cannot be disabled by any prop or setting.
+  // Permanent, non-removable disclosure notice required on every Trust Card.
   if (label === "enhanced") {
     return (
       <div className="trust-fixed-notice notice-enhanced">
@@ -39,17 +37,45 @@ function FixedNotice({ label }) {
   );
 }
 
-const TrustCard = forwardRef(function TrustCard({ card, showLink = true }, ref) {
+const TrustCard = forwardRef(function TrustCard({ card, showLink = true, showDownload = true }, ref) {
   const [copied, setCopied] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState("");
+  const [internalRefEl, setInternalRefEl] = useState(null);
+
+  const publicId = card?.publicId || "";
+  const fullVerifyUrl =
+    card?.verifyUrl ||
+    (typeof window !== "undefined" && publicId ? `${window.location.origin}/verify/${publicId}` : "");
+
+  useEffect(() => {
+    let active = true;
+    if (!fullVerifyUrl) {
+      setQrDataUrl("");
+      return undefined;
+    }
+    QRCode.toDataURL(fullVerifyUrl, { width: 92, margin: 1 })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [fullVerifyUrl]);
 
   if (!card) return null;
 
   const badge = labelMeta(card.label);
   const auth = card.authenticity || null;
   const authBadge = auth ? verdictMeta(auth.verdict) : null;
-  const verifyPath = card.publicId ? `/verify/${card.publicId}` : "";
-  const fullVerifyUrl =
-    typeof window !== "undefined" && verifyPath ? `${window.location.origin}${verifyPath}` : verifyPath;
+  const fidelity = card.fidelity || null;
+  const alignment = card.alignment || null;
+  const reasonCodes =
+    Array.isArray(card.reason_codes) && card.reason_codes.length > 0
+      ? card.reason_codes
+      : Array.isArray(fidelity?.reason_codes)
+        ? fidelity.reason_codes
+        : [];
 
   async function handleCopy() {
     if (!fullVerifyUrl) return;
@@ -58,26 +84,46 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true }, ref) 
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Fallback ignored if clipboard unavailable
+      // Clipboard blocked
     }
   }
 
-  const fidelity = card.fidelity || null;
-  const alignment = card.alignment || null;
-  const reasonCodes = Array.isArray(card.reason_codes) && card.reason_codes.length > 0
-    ? card.reason_codes
-    : Array.isArray(fidelity?.reason_codes)
-      ? fidelity.reason_codes
-      : [];
+  async function handleDownloadPng() {
+    if (!internalRefEl) return;
+    try {
+      const dataUrl = await toPng(internalRefEl, {
+        cacheBust: true,
+        backgroundColor: "#ffffff",
+      });
+      const link = document.createElement("a");
+      link.download = `trust-card-${publicId || "preview"}.png`;
+      link.href = dataUrl;
+      link.click();
+    } catch {
+      // Ignore transient canvas taint
+    }
+  }
 
   return (
-    <article ref={ref} className="trust-card">
+    <article
+      ref={(node) => {
+        setInternalRefEl(node);
+        if (typeof ref === "function") ref(node);
+        else if (ref) ref.current = node;
+      }}
+      className="trust-card"
+    >
       <div className="trust-card-top">
         <div className="trust-brand">
           <span className="trust-kicker">Catalog Genius Trust Card</span>
-          {card.publicId && <span className="trust-id">ID: {card.publicId}</span>}
+          {publicId && <span className="trust-id">ID: {publicId}</span>}
         </div>
-        <span className={`badge image-badge ${badge.cls}`}>{badge.text}</span>
+        <div className="trust-top-right">
+          <span className={`badge image-badge ${badge.cls}`}>{badge.text}</span>
+          {qrDataUrl && (
+            <img src={qrDataUrl} alt={`QR for ${publicId}`} className="trust-qr" />
+          )}
+        </div>
       </div>
 
       <FixedNotice label={card.label} />
@@ -87,12 +133,14 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true }, ref) 
           <div className="trust-block">
             <div className="trust-block-head">
               <strong>Fidelity gate</strong>
-              <span className={`badge ${fidelity.passed ? "badge-claim claim-supported" : "badge-claim claim-contradicted"}`}>
+              <span
+                className={`badge ${fidelity.passed ? "badge-claim claim-supported" : "badge-claim claim-contradicted"}`}
+              >
                 {fidelity.passed ? "Passed" : "Flagged"}
               </span>
             </div>
             <div className="trust-metrics">
-              <span>
+              <span title="Printed label OCR match vs source (pass threshold >= 0.95)">
                 Text:{" "}
                 <strong>
                   {typeof fidelity.text_similarity === "number"
@@ -100,7 +148,7 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true }, ref) 
                     : String(fidelity.text_similarity || "n/a")}
                 </strong>
               </span>
-              <span>
+              <span title="DINOv2 silhouette/shape cosine similarity (pass threshold >= 0.90)">
                 Shape:{" "}
                 <strong>
                   {typeof fidelity.shape_similarity === "number"
@@ -108,7 +156,7 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true }, ref) 
                     : "n/a"}
                 </strong>
               </span>
-              <span>
+              <span title="Mean CIEDE2000 colour delta over product pixels (pass threshold <= 5.0)">
                 Colour ΔE:{" "}
                 <strong>
                   {typeof fidelity.colour_delta_e === "number"
@@ -127,15 +175,17 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true }, ref) 
           <div className="trust-block">
             <div className="trust-block-head">
               <strong>Text-image alignment</strong>
-              <span className={`badge ${alignment.passed ? "badge-claim claim-supported" : "badge-claim claim-unsupported"}`}>
+              <span
+                className={`badge ${alignment.passed ? "badge-claim claim-supported" : "badge-claim claim-unsupported"}`}
+              >
                 {alignment.passed ? "Passed" : "Flagged"}
               </span>
             </div>
             <div className="trust-metrics">
-              <span>
+              <span title="CLIP image-text similarity">
                 CLIP score: <strong>{Number(alignment.score || 0).toFixed(3)}</strong>
               </span>
-              <span>
+              <span title="Margin above unrelated distractor items (threshold >= 0.02)">
                 Margin: <strong>{Number(alignment.margin || 0).toFixed(3)}</strong>
               </span>
               <span>
@@ -157,7 +207,7 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true }, ref) 
               </div>
               <div className="trust-metrics">
                 <span>
-                  Score: <strong>{Number(auth.score ?? 0).toFixed(2)}</strong>
+                  AI-likelihood: <strong>{Math.round(Number(auth.score ?? 0) * 100)}%</strong>
                 </span>
               </div>
               {Array.isArray(auth.reasons) && auth.reasons.length > 0 && (
@@ -185,14 +235,21 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true }, ref) 
         )}
       </div>
 
-      {showLink && card.publicId && (
+      {showLink && publicId && (
         <div className="trust-card-footer">
-          <a href={verifyPath} className="trust-verify-link">
-            Public link: /verify/{card.publicId}
+          <a href={`/verify/${publicId}`} target="_blank" rel="noreferrer" className="trust-verify-link">
+            {fullVerifyUrl}
           </a>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopy}>
-            {copied ? "Copied!" : "Copy verify link"}
-          </button>
+          <div className="inline-actions">
+            <button type="button" className="btn btn-secondary btn-xs" onClick={handleCopy}>
+              {copied ? "Copied!" : "Copy verify link"}
+            </button>
+            {showDownload && (
+              <button type="button" className="btn btn-secondary btn-xs" onClick={handleDownloadPng}>
+                Download PNG
+              </button>
+            )}
+          </div>
         </div>
       )}
     </article>

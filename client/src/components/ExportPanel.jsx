@@ -1,0 +1,161 @@
+import { useState } from "react";
+import JSZip from "jszip";
+import { toPng } from "html-to-image";
+import { getExportUrl } from "../api.js";
+
+export default function ExportPanel({ product, trustCardRefs }) {
+  const [zipping, setZipping] = useState(false);
+  const [zipError, setZipError] = useState("");
+
+  const listings = Array.isArray(product?.listings) ? product.listings : [];
+  const hasListings = listings.length > 0;
+  const disabledReason = "Disabled because no listing has been generated for this product yet.";
+
+  async function handleDownloadPackZip() {
+    if (!product?._id || !hasListings) return;
+    setZipping(true);
+    setZipError("");
+    try {
+      const zip = new JSZip();
+
+      // 1. Fetch CSV, WooCommerce CSV, Shopify CSV
+      const targets = ["csv", "woocommerce", "shopify"];
+      await Promise.all(
+        targets.map(async (t) => {
+          const resp = await fetch(getExportUrl(product._id, t));
+          if (resp.ok) {
+            const text = await resp.text();
+            zip.file(`exports/${t}.csv`, text);
+          }
+        })
+      );
+
+      // 2. Include structured JSON backup
+      zip.file(
+        "listing.json",
+        JSON.stringify(
+          {
+            productId: product._id,
+            category: product.category,
+            facts: product.facts || [],
+            listings,
+            trustCards: product.trustCards || [],
+          },
+          null,
+          2
+        )
+      );
+
+      // 3. Fetch product output & input images
+      const images = Array.isArray(product.images) ? product.images : [];
+      for (let i = 0; i < images.length; i += 1) {
+        const img = images[i];
+        if (!img?.url) continue;
+        try {
+          const r = await fetch(img.url);
+          if (r.ok) {
+            const blob = await r.blob();
+            zip.file(`images/${img.role || "image"}_${i + 1}.png`, blob);
+          }
+        } catch {
+          // Skip remote fetch issues cleanly
+        }
+      }
+
+      // 4. Render Trust Card PNGs if mounted in DOM
+      const nodes = Array.isArray(trustCardRefs?.current) ? trustCardRefs.current : [];
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        if (!node) continue;
+        try {
+          const dataUrl = await toPng(node, { cacheBust: true, backgroundColor: "#ffffff" });
+          const b64 = dataUrl.split(",")[1];
+          if (b64) {
+            zip.file(`trust-cards/trust-card-${i + 1}.png`, b64, { base64: true });
+          }
+        } catch {
+          // Ignore tainted node cleanly
+        }
+      }
+
+      const content = await zip.generateAsync({ type: "blob" });
+      const objUrl = URL.createObjectURL(content);
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = `catalog-genius-${product._id}-pack.zip`;
+      a.click();
+      URL.revokeObjectURL(objUrl);
+    } catch (err) {
+      setZipError(err.message || "Could not assemble ZIP pack.");
+    } finally {
+      setZipping(false);
+    }
+  }
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <div>
+          <h2>Export marketplace files</h2>
+          <p className="muted-line">
+            UTF-8 BOM spreadsheets and complete listing pack (.zip with images, CSVs &amp; Trust Card PNGs)
+          </p>
+        </div>
+      </div>
+
+      <div className="export-grid">
+        <a
+          href={hasListings ? getExportUrl(product._id, "csv") : undefined}
+          download={`catalog-genius-${product._id}-csv.csv`}
+          className={`btn btn-secondary ${!hasListings ? "btn-disabled" : ""}`}
+          aria-disabled={!hasListings}
+          title={!hasListings ? disabledReason : "Download multilingual tabular CSV (EN/HI/KN)"}
+          onClick={(e) => {
+            if (!hasListings) e.preventDefault();
+          }}
+        >
+          Generic CSV
+        </a>
+
+        <a
+          href={hasListings ? getExportUrl(product._id, "woocommerce") : undefined}
+          download={`catalog-genius-${product._id}-woocommerce.csv`}
+          className={`btn btn-secondary ${!hasListings ? "btn-disabled" : ""}`}
+          aria-disabled={!hasListings}
+          title={!hasListings ? disabledReason : "Download WooCommerce product import CSV"}
+          onClick={(e) => {
+            if (!hasListings) e.preventDefault();
+          }}
+        >
+          WooCommerce CSV
+        </a>
+
+        <a
+          href={hasListings ? getExportUrl(product._id, "shopify") : undefined}
+          download={`catalog-genius-${product._id}-shopify.csv`}
+          className={`btn btn-secondary ${!hasListings ? "btn-disabled" : ""}`}
+          aria-disabled={!hasListings}
+          title={!hasListings ? disabledReason : "Download Shopify admin product import CSV"}
+          onClick={(e) => {
+            if (!hasListings) e.preventDefault();
+          }}
+        >
+          Shopify CSV
+        </a>
+
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={!hasListings || zipping}
+          title={!hasListings ? disabledReason : "Bundle images, CSVs, and Trust Cards in one ZIP"}
+          onClick={handleDownloadPackZip}
+        >
+          {zipping ? "Building ZIP..." : "Download listing pack (zip)"}
+        </button>
+      </div>
+
+      {!hasListings && <p className="muted-line" style={{ marginTop: "0.65rem" }}>{disabledReason}</p>}
+      {zipError && <p className="row-error">{zipError}</p>}
+    </section>
+  );
+}

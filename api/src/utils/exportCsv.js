@@ -162,3 +162,72 @@ export function buildShopifyCsvExport({ product, listings, images }) {
 
   return buildCsvDocument(headers, [row]);
 }
+
+export function buildWooCommerceCsvExport({ product, listings, images }) {
+  const sorted = sortListings(listings);
+  const byLang = new Map(sorted.map((item) => [item.lang, item]));
+  const enListing = byLang.get("en") || sorted[0];
+  const hiListing = byLang.get("hi");
+  const knListing = byLang.get("kn");
+
+  const primaryImage = selectPrimaryImage(images);
+  const imageUrls = [];
+  if (primaryImage?.url) imageUrls.push(primaryImage.url);
+  for (const img of images) {
+    if (img.url && !imageUrls.includes(img.url)) {
+      imageUrls.push(img.url);
+    }
+  }
+
+  const descParts = [];
+  if (enListing?.description) descParts.push(enListing.description);
+  if (Array.isArray(enListing?.bullets) && enListing.bullets.length > 0) {
+    descParts.push(enListing.bullets.map((b) => `• ${b}`).join("\n"));
+  }
+  if (hiListing) {
+    descParts.push(`\nहिन्दी: ${hiListing.title}\n${hiListing.description}`);
+  }
+  if (knListing) {
+    descParts.push(`\nಕನ್ನಡ: ${knListing.title}\n${knListing.description}`);
+  }
+
+  const attrs = enListing?.attributes && typeof enListing.attributes === "object"
+    ? Object.entries(enListing.attributes)
+    : [];
+
+  const headers = [
+    "ID",
+    "Type",
+    "SKU",
+    "Name",
+    "Published",
+    "Short description",
+    "Description",
+    "Categories",
+    "Tags",
+    "Images",
+    "Attribute 1 name",
+    "Attribute 1 value(s)",
+    "Attribute 2 name",
+    "Attribute 2 value(s)",
+  ];
+
+  const row = [
+    "",
+    "simple",
+    `CG-${String(product._id).slice(-8).toUpperCase()}`,
+    enListing?.title || "",
+    "1",
+    (enListing?.bullets || []).slice(0, 3).join(" | "),
+    descParts.join("\n"),
+    enListing?.category || product.category || "",
+    Array.isArray(enListing?.tags) ? enListing.tags.join(", ") : "",
+    imageUrls.join(", "),
+    attrs[0]?.[0] || "",
+    attrs[0]?.[1] || "",
+    attrs[1]?.[0] || "",
+    attrs[1]?.[1] || "",
+  ];
+
+  return buildCsvDocument(headers, [row]);
+}

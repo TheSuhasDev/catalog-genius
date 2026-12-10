@@ -8,9 +8,58 @@ import { TrustCard } from "../models/TrustCard.js";
 import { uploadImageBuffer } from "../config/cloudinary.js";
 import { extractFactsQueue } from "../queues/extractFactsQueue.js";
 import { uploadProductImages } from "../middleware/upload.js";
-import { buildShopifyCsvExport, buildStandardCsvExport } from "../utils/exportCsv.js";
+import { env } from "../config/env.js";
+import { runImageBranch } from "../workers/extractFactsWorker.js";
+import {
+  buildShopifyCsvExport,
+  buildStandardCsvExport,
+  buildWooCommerceCsvExport,
+} from "../utils/exportCsv.js";
 
 const router = Router();
+
+router.get("/", async (req, res, next) => {
+  try {
+    const limit = Math.min(50, Math.max(1, Number(req.query?.limit) || 25));
+    const filter = req.query?.userId ? { userId: String(req.query.userId).trim() } : {};
+    const products = await Product.find(filter).sort({ createdAt: -1 }).limit(limit).lean();
+    const productIds = products.map((p) => p._id);
+
+    const [enListings, outImages, trustCards] = await Promise.all([
+      Listing.find({ productId: { $in: productIds }, lang: "en" }).lean(),
+      Image.find({ productId: { $in: productIds }, role: { $in: ["packshot", "generated"] } }).lean(),
+      TrustCard.find({ productId: { $in: productIds } }).lean(),
+    ]);
+
+    const listingMap = new Map(enListings.map((l) => [String(l.productId), l]));
+    const imageMap = new Map(outImages.map((im) => [String(im.productId), im]));
+    const cardMap = new Map(trustCards.map((c) => [String(c.productId), c]));
+
+    const items = products.map((p) => {
+      const pid = String(p._id);
+      const en = listingMap.get(pid);
+      const outImg = imageMap.get(pid);
+      const card = cardMap.get(pid);
+      const nameFact = (p.facts || []).find((f) => f.key === "name" && f.value);
+      return {
+        _id: p._id,
+        userId: p.userId,
+        title: en?.title || nameFact?.value || p.description?.slice(0, 50) || "Untitled product",
+        category: en?.category || p.category || "",
+        status: p.status,
+        qualityScore: en?.qualityScore ?? null,
+        thumbnailUrl: outImg?.url || p.inputImages?.[0] || "",
+        label: outImg?.label || null,
+        verifyPublicId: card?.publicId || null,
+        createdAt: p.createdAt,
+      };
+    });
+
+    return res.json({ products: items });
+  } catch (err) {
+    return next(err);
+  }
+});
 
 router.post("/", uploadProductImages, async (req, res, next) => {
   try {
@@ -75,8 +124,10 @@ router.get("/:id/export", async (req, res, next) => {
     const { id } = req.params;
     const target = String(req.query?.target || "csv").trim().toLowerCase();
 
-    if (target !== "csv" && target !== "shopify") {
-      return res.status(400).json({ error: "Invalid export target. Use target=csv or target=shopify" });
+    if (target !== "csv" && target !== "shopify" && target !== "woocommerce") {
+      return res
+        .status(400)
+        .json({ error: "Invalid export target. Use target=csv, target=woocommerce, or target=shopify" });
     }
     if (!mongoose.isValidObjectId(id)) {
       return res.status(400).json({ error: "Invalid product id" });
@@ -99,7 +150,9 @@ router.get("/:id/export", async (req, res, next) => {
     const csvContent =
       target === "shopify"
         ? buildShopifyCsvExport({ product, listings, images })
-        : buildStandardCsvExport({ product, listings, images });
+        : target === "woocommerce"
+          ? buildWooCommerceCsvExport({ product, listings, images })
+          : buildStandardCsvExport({ product, listings, images });
 
     const filename = `catalog-genius-${id}-${target}.csv`;
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
@@ -136,7 +189,11 @@ router.get("/:id", async (req, res, next) => {
       warnings: product.warnings || [],
       images,
       listings,
-      trustCards,
+      trustCards: trustCards.map((c) => ({
+        ...c,
+        verifyUrl: `${env.PUBLIC_BASE_URL}/verify/${c.publicId}`,
+      })),
+      publicVerifyBase: env.PUBLIC_BASE_URL,
       timings: latestJob?.timings || {},
     });
   } catch (err) {
@@ -298,6 +355,60 @@ router.post("/:id/regenerate-listing", async (req, res, next) => {
       insufficientFacts: product.insufficientFacts,
       missingDetailSuggestions: product.missingDetailSuggestions,
       status: product.status,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/:id/regenerate-image", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ error: "Invalid product id" });
+    }
+
+    const product = await Product.findById(id).lean();
+    if (!product) {
+      return res.status(404).json({ error: "Product not found" });
+    }
+
+    const style = String(req.body?.style || "studio_white").trim().toLowerCase();
+    const imgRes = await runImageBranch({
+      productId: id,
+      imageUrls: product.inputImages || [],
+      facts: product.facts || [],
+      category: product.category || "",
+      style,
+    });
+
+    if (!imgRes.ok || !imgRes.imageDoc) {
+      return res.status(502).json({ error: imgRes.error || "Image regeneration failed" });
+    }
+
+    await Image.deleteMany({ productId: id, role: { $in: ["packshot", "generated"] } });
+    const savedImg = await Image.create(imgRes.imageDoc);
+
+    await TrustCard.deleteMany({ productId: id });
+    const card = await TrustCard.create({
+      productId: id,
+      imageId: savedImg._id,
+      imageUrl: savedImg.url,
+      label: savedImg.label,
+      fidelity: savedImg.fidelity || null,
+      alignment: savedImg.alignment || null,
+      authenticity: savedImg.authenticity || null,
+      flagged: Boolean(savedImg.flagged),
+      reason_codes: Array.isArray(savedImg.reason_codes) ? savedImg.reason_codes : [],
+    });
+
+    return res.json({
+      image: savedImg,
+      trustCard: {
+        ...card.toObject(),
+        verifyUrl: `${env.PUBLIC_BASE_URL}/verify/${card.publicId}`,
+      },
+      seconds: imgRes.seconds,
     });
   } catch (err) {
     return next(err);

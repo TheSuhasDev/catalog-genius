@@ -15,6 +15,11 @@ const jobSchema = new mongoose.Schema(
     },
     stage: { type: String, default: "queued" },
     progress: { type: Number, min: 0, max: 100, default: 0 },
+    steps: { type: [mongoose.Schema.Types.Mixed], default: [] },
+    readyBranches: {
+      type: mongoose.Schema.Types.Mixed,
+      default: { facts: false, image: false, listing: false },
+    },
     timings: { type: mongoose.Schema.Types.Mixed, default: {} },
     usage: { type: mongoose.Schema.Types.Mixed, default: {} },
     failed_languages: { type: [String], default: [] },

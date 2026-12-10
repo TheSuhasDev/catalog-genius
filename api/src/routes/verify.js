@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { env } from "../config/env.js";
 import { TrustCard } from "../models/TrustCard.js";
 
 const router = Router();
@@ -17,6 +18,7 @@ router.get("/:publicId", async (req, res, next) => {
 
     return res.json({
       publicId: card.publicId,
+      verifyUrl: `${env.PUBLIC_BASE_URL}/verify/${card.publicId}`,
       imageId: card.imageId,
       imageUrl: card.imageUrl || "",
       label: card.label,

@@ -22,6 +22,8 @@ router.get("/:id", async (req, res, next) => {
       status: job.status || job.stage,
       stage: job.stage,
       progress: job.progress,
+      steps: job.steps || [],
+      readyBranches: job.readyBranches || { facts: false, image: false, listing: false },
       timings: job.timings || {},
       failed_languages: job.failed_languages || [],
       warnings: job.warnings || [],
