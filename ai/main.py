@@ -14,9 +14,10 @@ from fastapi.responses import JSONResponse
 from pydantic import AliasChoices, BaseModel, Field
 
 from authenticity import check_authenticity, warmup_authenticity_model
+from claims import verify_claims
 from extractor import download_images, extract_facts_from_inputs, extract_facts_with_meta
 from fidelity import check_fidelity
-from listing import generate_multilingual_listing
+from listing import generate_multilingual_listing, retry_single_language_listing
 from packshot.composite import compose_packshot
 from packshot.styles import DEFAULT_STYLE, list_styles
 from providers.base import ProviderError
@@ -41,13 +42,14 @@ class ExtractFactsRequest(BaseModel):
 
 class AlternativeItem(BaseModel):
     value: Any
-    source: Literal["seller_text", "ocr", "vision"]
+    source: Literal["seller_text", "seller", "ocr", "vision"]
 
 
 class FactItem(BaseModel):
     key: str
     value: Any = ""
-    source: Literal["seller_text", "ocr", "vision"]
+    source: Literal["seller_text", "seller", "ocr", "vision"]
+    confidence: Optional[float] = 0.9
     status: Literal["ok", "conflicted", "missing"]
     alternatives: List[AlternativeItem] = Field(default_factory=list)
 
@@ -57,6 +59,9 @@ class ExtractFactsResponse(BaseModel):
     provider: Optional[str] = None
     model: Optional[str] = None
     usage: Optional[Dict[str, int]] = None
+    cached: Optional[bool] = None
+    fallback_used: Optional[bool] = None
+    ocr_checked: Optional[bool] = None
 
 
 class PackshotRequest(BaseModel):
@@ -180,9 +185,11 @@ class LocalizedListing(BaseModel):
 
 
 class ClaimItem(BaseModel):
+    lang: Optional[str] = "en"
     text: str
     status: Literal["supported", "unsupported", "contradicted"]
     fact_key: Optional[str] = None
+    action_taken: Optional[str] = None
 
 
 class ListingResponse(BaseModel):
@@ -193,13 +200,32 @@ class ListingResponse(BaseModel):
     omitted_facts: List[str] = Field(default_factory=list)
     failed_languages: List[str] = Field(default_factory=list)
     warnings: List[str] = Field(default_factory=list)
+    language_status: Optional[Dict[str, Dict[str, Any]]] = None
+    generatedBy: Optional[str] = "llm"
+    promptVersion: Optional[str] = "v3"
+    qualityScore: Optional[int] = None
+    qualityReasons: List[str] = Field(default_factory=list)
+    insufficientFacts: Optional[bool] = False
+    missingDetailSuggestions: List[Dict[str, str]] = Field(default_factory=list)
     seconds: float
     timings: Optional[Dict[str, float]] = None
     providers: Optional[Dict[str, str]] = None
     cached: Optional[Dict[str, bool]] = None
     usage: Optional[Dict[str, Any]] = None
+    calls: List[Dict[str, Any]] = Field(default_factory=list)
     self_check: Optional[Dict[str, Any]] = None
     model: str
+
+
+class RetryLanguageRequest(BaseModel):
+    en_listing: Dict[str, Any]
+    facts: List[Dict[str, Any]] = Field(default_factory=list)
+    lang: Literal["hi", "kn"]
+
+
+class VerifyClaimsRequest(BaseModel):
+    listing_en: Dict[str, Any]
+    facts: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 def _append_timing_log(entry: Dict[str, Any]) -> None:
@@ -311,6 +337,9 @@ async def extract_facts(payload: ExtractFactsRequest):
         provider=meta.get("provider"),
         model=meta.get("model"),
         usage=meta.get("usage"),
+        cached=meta.get("cached"),
+        fallback_used=meta.get("fallback_used"),
+        ocr_checked=meta.get("ocr_checked"),
     )
 
 
@@ -473,6 +502,35 @@ async def create_listing(payload: ListingRequest):
     )
 
     return ListingResponse(**result)
+
+
+@app.post("/ai/listing/retry-language")
+async def retry_language_endpoint(payload: RetryLanguageRequest):
+    """Retry a failed Hindi or Kannada translation without regenerating English."""
+    try:
+        res = await run_in_threadpool(
+            retry_single_language_listing,
+            payload.en_listing,
+            payload.facts,
+            payload.lang,
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ProviderError as exc:
+        return JSONResponse(status_code=502, content={"detail": exc.message})
+
+
+@app.post("/ai/verify-claims")
+async def verify_claims_endpoint(payload: VerifyClaimsRequest):
+    """Verify edited English listing text against verified Product Facts."""
+    try:
+        res = await run_in_threadpool(verify_claims, payload.listing_en, payload.facts)
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ProviderError as exc:
+        return JSONResponse(status_code=502, content={"detail": exc.message})
 
 
 @app.post("/ai/fidelity", response_model=FidelityResponse)

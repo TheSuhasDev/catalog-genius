@@ -57,8 +57,33 @@ export async function getVerifyCard(publicId) {
   return parseJsonResponse(response);
 }
 
-export async function getUsageSummary() {
-  const response = await fetch(`${API_BASE}/api/usage`);
+export async function getUsageSummary(rates = null) {
+  const params = new URLSearchParams();
+  if (rates) {
+    if (rates.listingPriceInr !== undefined) params.set("listingPriceInr", rates.listingPriceInr);
+    if (rates.shadowInputInr !== undefined) params.set("shadowInputInr", rates.shadowInputInr);
+    if (rates.shadowOutputInr !== undefined) params.set("shadowOutputInr", rates.shadowOutputInr);
+    if (rates.shadowGpuInr !== undefined) params.set("shadowGpuInr", rates.shadowGpuInr);
+    if (rates.shadowImageInr !== undefined) params.set("shadowImageInr", rates.shadowImageInr);
+  }
+  const qs = params.toString();
+  const response = await fetch(`${API_BASE}/api/usage${qs ? `?${qs}` : ""}`);
+  return parseJsonResponse(response);
+}
+
+export async function retryListingLanguage(id, lang) {
+  const response = await fetch(
+    `${API_BASE}/api/listings/${encodeURIComponent(id)}/retry?lang=${encodeURIComponent(lang)}`,
+    { method: "POST" }
+  );
+  return parseJsonResponse(response);
+}
+
+export async function regenerateProductListing(productId) {
+  const response = await fetch(
+    `${API_BASE}/api/products/${encodeURIComponent(productId)}/regenerate-listing`,
+    { method: "POST" }
+  );
   return parseJsonResponse(response);
 }
 
@@ -72,13 +97,13 @@ export async function authenticateImage(file) {
   return parseJsonResponse(response);
 }
 
-export async function updateProductFact(productId, key, value) {
+export async function updateProductFact(productId, key, value, source = "seller") {
   const response = await fetch(
     `${API_BASE}/api/products/${encodeURIComponent(productId)}/facts`,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ key, value }),
+      body: JSON.stringify({ key, value, source }),
     }
   );
 

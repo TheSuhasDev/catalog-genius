@@ -8,6 +8,32 @@ logger = logging.getLogger(__name__)
 
 _ocr_instance: Optional[object] = None
 _ocr_unavailable: bool = False
+_easyocr_reader: Optional[object] = None
+_easyocr_unavailable: bool = False
+
+
+def _get_easyocr_engine():
+    """Fallback OCR via EasyOCR (GPU with CPU fallback) when PaddleOCR is not installed."""
+    global _easyocr_reader, _easyocr_unavailable
+    if _easyocr_unavailable:
+        return None
+    if _easyocr_reader is not None:
+        return _easyocr_reader
+
+    try:
+        import easyocr
+        import torch
+
+        use_gpu = bool(torch.cuda.is_available())
+        try:
+            _easyocr_reader = easyocr.Reader(["en"], gpu=use_gpu, verbose=False)
+        except Exception:
+            _easyocr_reader = easyocr.Reader(["en"], gpu=False, verbose=False)
+        return _easyocr_reader
+    except Exception as exc:
+        logger.warning("EasyOCR unavailable (%s); continuing without OCR.", exc)
+        _easyocr_unavailable = True
+        return None
 
 
 def _get_ocr_engine():
@@ -84,55 +110,67 @@ def _parse_ocr_result(result) -> List[str]:
     return lines
 
 
-def extract_ocr_lines_with_status(image_bytes_list: List[bytes]) -> tuple[List[str], bool]:
-    """Run CPU PaddleOCR on each image and return (lines, ocr_checked).
-
-    If PaddleOCR or numpy is missing or fails, logs a warning and returns ([], False).
-    """
+def extract_ocr_per_image(image_bytes_list: List[bytes]) -> tuple[List[List[str]], bool]:
+    """Run PaddleOCR (or EasyOCR fallback) on each image and return (per_image_lines, ocr_checked)."""
     if not image_bytes_list:
         return [], False
 
     engine = _get_ocr_engine()
-    if engine is None:
-        return [], False
+    easy = None if engine is not None else _get_easyocr_engine()
+    if engine is None and easy is None:
+        return [[] for _ in image_bytes_list], False
 
     try:
         import numpy as np  # type: ignore
     except Exception as exc:
         logger.warning("NumPy unavailable for OCR (%s); continuing without OCR.", exc)
-        return [], False
+        return [[] for _ in image_bytes_list], False
 
-    all_lines: List[str] = []
+    per_image: List[List[str]] = []
     any_succeeded = False
     for idx, img_bytes in enumerate(image_bytes_list, start=1):
+        img_lines: List[str] = []
         try:
             image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
             img_array = np.array(image)
-            if hasattr(engine, "ocr"):
-                try:
-                    result = engine.ocr(img_array, cls=True)
-                except TypeError:
-                    result = engine.ocr(img_array)
-            elif hasattr(engine, "predict"):
-                result = engine.predict(img_array)
-            else:
-                logger.warning("Unsupported PaddleOCR engine interface; continuing without OCR.")
-                return [], False
-
-            any_succeeded = True
-            lines = _parse_ocr_result(result)
-            for line in lines:
-                all_lines.append(f"[Image {idx}] {line}")
+            if engine is not None:
+                if hasattr(engine, "ocr"):
+                    try:
+                        result = engine.ocr(img_array, cls=True)
+                    except TypeError:
+                        result = engine.ocr(img_array)
+                elif hasattr(engine, "predict"):
+                    result = engine.predict(img_array)
+                else:
+                    result = None
+                if result is not None:
+                    any_succeeded = True
+                    img_lines = _parse_ocr_result(result)
+            elif easy is not None:
+                raw_easy = easy.readtext(img_array, detail=1)
+                any_succeeded = True
+                for _, text, conf in raw_easy:
+                    cleaned = str(text).strip()
+                    if cleaned and float(conf) >= 0.40:
+                        img_lines.append(cleaned)
         except Exception as exc:
             logger.warning("OCR failed on image %d (%s); skipping OCR for this image.", idx, exc)
+        per_image.append(img_lines)
 
+    return per_image, any_succeeded
+
+
+def extract_ocr_lines_with_status(image_bytes_list: List[bytes]) -> tuple[List[str], bool]:
+    """Run OCR on each image and return flattened tagged lines plus ocr_checked."""
+    per_image, any_succeeded = extract_ocr_per_image(image_bytes_list)
+    all_lines: List[str] = []
+    for idx, lines in enumerate(per_image, start=1):
+        for line in lines:
+            all_lines.append(f"[Image {idx}] {line}")
     return all_lines, any_succeeded
 
 
 def extract_ocr_lines(image_bytes_list: List[bytes]) -> List[str]:
-    """Run CPU PaddleOCR on each image and return extracted text lines.
-
-    If PaddleOCR or numpy is missing or fails, logs a warning and returns [].
-    """
+    """Run OCR on each image and return extracted text lines."""
     lines, _ = extract_ocr_lines_with_status(image_bytes_list)
     return lines

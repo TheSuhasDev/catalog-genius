@@ -19,6 +19,11 @@ export const env = {
   COST_LLM_INPUT_PER_1M_USD: Number(process.env.COST_LLM_INPUT_PER_1M_USD) || 0,
   COST_LLM_OUTPUT_PER_1M_USD: Number(process.env.COST_LLM_OUTPUT_PER_1M_USD) || 0,
   COST_IMAGE_GEN_PER_IMAGE_USD: Number(process.env.COST_IMAGE_GEN_PER_IMAGE_USD) || 0,
-  USD_INR: Number(process.env.USD_INR) || 0,
-  LISTING_PRICE_INR: Number(process.env.LISTING_PRICE_INR) || 0,
+  USD_INR: Number(process.env.USD_INR) || 85,
+  LISTING_PRICE_INR: Number(process.env.LISTING_PRICE_INR) || 39,
+  SHADOW_LLM_INPUT_INR_PER_1M: Number(process.env.SHADOW_LLM_INPUT_INR_PER_1M) || 8.5,
+  SHADOW_LLM_OUTPUT_INR_PER_1M: Number(process.env.SHADOW_LLM_OUTPUT_INR_PER_1M) || 34,
+  SHADOW_GPU_INR_PER_HOUR: Number(process.env.SHADOW_GPU_INR_PER_HOUR) || 35,
+  SHADOW_IMAGE_GEN_INR_PER_IMAGE: Number(process.env.SHADOW_IMAGE_GEN_INR_PER_IMAGE) || 0.25,
+  PUBLIC_BASE_URL: (process.env.PUBLIC_BASE_URL || "http://localhost:5173").replace(/\/+$/, ""),
 };

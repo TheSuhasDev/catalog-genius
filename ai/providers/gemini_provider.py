@@ -9,12 +9,21 @@ class GeminiTextVisionProvider(TextVisionProvider):
 
     provider_name = "gemini"
 
-    def __init__(self, client: Optional[GeminiClient] = None) -> None:
-        self._client = client or GeminiClient()
+    def __init__(
+        self,
+        client: Optional[GeminiClient] = None,
+        model_name: Optional[str] = None,
+        disable_retries: bool = True,
+    ) -> None:
+        self._client = client or GeminiClient(model_name=model_name, disable_retries=disable_retries)
 
     @property
     def model_name(self) -> str:
         return self._client._model_name
+
+    @property
+    def last_usage(self) -> Optional[Dict[str, int]]:
+        return self._client.last_usage
 
     def extract_json(
         self,

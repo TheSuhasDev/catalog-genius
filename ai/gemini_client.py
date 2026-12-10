@@ -56,13 +56,16 @@ class GeminiClient:
         api_key: Optional[str] = None,
         model_name: Optional[str] = None,
         retry_delay_seconds: float = 2.0,
+        disable_retries: bool = False,
     ) -> None:
         self._api_key = api_key if api_key is not None else os.getenv("GEMINI_API_KEY", "").strip()
         self._model_name = (
             model_name if model_name is not None else os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
         ) or "gemini-2.5-flash"
         self._retry_delay_seconds = retry_delay_seconds
+        self._disable_retries = disable_retries
         self._client: Optional[genai.Client] = None
+        self.last_usage: Optional[Dict[str, int]] = None
 
     def _get_client(self) -> genai.Client:
         if not self._api_key:
@@ -76,12 +79,13 @@ class GeminiClient:
 
     def _execute_with_retry(self, operation: Callable[[], Any]) -> Any:
         last_exc: Optional[Exception] = None
-        for attempt in range(2):
+        max_attempts = 1 if self._disable_retries else 2
+        for attempt in range(max_attempts):
             try:
                 return operation()
             except GeminiServiceError as exc:
                 last_exc = exc
-                if attempt == 0 and exc.status_code >= 500:
+                if attempt + 1 < max_attempts and exc.status_code >= 500:
                     logger.warning("Gemini error (%s); retrying once.", exc.message)
                     time.sleep(self._retry_delay_seconds)
                     continue
@@ -89,7 +93,7 @@ class GeminiClient:
             except genai_errors.APIError as exc:
                 last_exc = exc
                 is_429 = _is_rate_limit_error(exc)
-                if attempt == 0 and _is_retryable_error(exc):
+                if attempt + 1 < max_attempts and _is_retryable_error(exc):
                     logger.warning(
                         "Gemini API error (rate_limit=%s); retrying once after %.1fs.",
                         is_429,
@@ -106,7 +110,7 @@ class GeminiClient:
                 raise GeminiServiceError(status_code=status, message=detail) from exc
             except Exception as exc:
                 last_exc = exc
-                if attempt == 0:
+                if attempt + 1 < max_attempts:
                     logger.warning("Unexpected Gemini call failure (%s); retrying once.", type(exc).__name__)
                     time.sleep(self._retry_delay_seconds)
                     continue
@@ -142,6 +146,14 @@ class GeminiClient:
                 contents=contents,
                 config=config,
             )
+            um = getattr(response, "usage_metadata", None)
+            if um is not None:
+                self.last_usage = {
+                    "input_tokens": int(getattr(um, "prompt_token_count", 0) or 0),
+                    "output_tokens": int(getattr(um, "candidates_token_count", 0) or 0),
+                }
+            else:
+                self.last_usage = None
             raw_text = response.text or ""
             if not raw_text.strip():
                 raise GeminiServiceError(
@@ -175,6 +187,14 @@ class GeminiClient:
                 contents=[prompt],
                 config=config,
             )
+            um = getattr(response, "usage_metadata", None)
+            if um is not None:
+                self.last_usage = {
+                    "input_tokens": int(getattr(um, "prompt_token_count", 0) or 0),
+                    "output_tokens": int(getattr(um, "candidates_token_count", 0) or 0),
+                }
+            else:
+                self.last_usage = None
             raw_text = (response.text or "").strip()
             if not raw_text:
                 raise GeminiServiceError(

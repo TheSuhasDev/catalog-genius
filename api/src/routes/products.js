@@ -174,12 +174,14 @@ router.patch("/:id/facts", async (req, res, next) => {
         return res.status(400).json({ error: "Each fact update must include a non-empty key" });
       }
 
+      const nextSource = item.source === "seller" || item.source === "seller_text" ? item.source : "seller";
       const existing = product.facts.find((fact) => fact.key === key);
       if (existing) {
         if (item.value !== undefined) {
           existing.value = item.value;
         }
-        existing.source = "seller_text";
+        existing.source = nextSource;
+        existing.confidence = 1.0;
         existing.status = "ok";
       } else {
         if (item.value === undefined) {
@@ -188,15 +190,115 @@ router.patch("/:id/facts", async (req, res, next) => {
         product.facts.push({
           key,
           value: item.value,
-          source: "seller_text",
+          source: nextSource,
+          confidence: 1.0,
           status: "ok",
           alternatives: [],
         });
       }
     }
 
+    product.listingOutOfDate = true;
     await product.save();
     return res.json(product);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/:id/regenerate-listing", async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ error: "Invalid product id" });
+    }
+
+    const product = await Product.findById(id);
+    if (!product) {
+      return res.status(404).json({ error: "Product not found" });
+    }
+
+    const aiUrl = `${(process.env.AI_SERVICE_URL || "http://localhost:8000").replace(/\/+$/, "")}/ai/listing`;
+    const aiResp = await fetch(aiUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "ngrok-skip-browser-warning": "true",
+      },
+      body: JSON.stringify({ facts: product.facts || [] }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    const text = await aiResp.text().catch(() => "");
+    let listingResp = null;
+    try {
+      listingResp = text ? JSON.parse(text) : null;
+    } catch {
+      listingResp = null;
+    }
+    if (!aiResp.ok || !listingResp?.en) {
+      return res.status(aiResp.status >= 400 ? aiResp.status : 502).json({
+        error: listingResp?.detail || listingResp?.error || "Failed to regenerate listing",
+      });
+    }
+
+    const claims = Array.isArray(listingResp.claims) ? listingResp.claims : [];
+    const langStatusMap = listingResp.language_status || {};
+    const generatedBy = listingResp.generatedBy === "fallback" ? "fallback" : "llm";
+    const promptVersion = String(listingResp.promptVersion || "v3");
+    const qualityScore = typeof listingResp.qualityScore === "number" ? listingResp.qualityScore : null;
+    const qualityReasons = Array.isArray(listingResp.qualityReasons) ? listingResp.qualityReasons : [];
+
+    const listingDocs = [];
+    for (const lang of ["en", "hi", "kn"]) {
+      const block = listingResp[lang];
+      if (!block || typeof block !== "object") continue;
+      const ls = langStatusMap[lang] || {};
+      listingDocs.push({
+        productId: id,
+        lang,
+        title: String(block.title || ""),
+        bullets: Array.isArray(block.bullets) ? block.bullets : [],
+        description: String(block.description || ""),
+        attributes: block.attributes && typeof block.attributes === "object" ? block.attributes : {},
+        tags: Array.isArray(block.tags) ? block.tags : [],
+        category: String(block.category || ""),
+        claims: lang === "en" ? claims : claims.filter((c) => c.lang === lang),
+        status: ls.status || "ok",
+        modelUsed: String(ls.model || listingResp?.providers?.[lang] || ""),
+        generatedBy,
+        promptVersion,
+        qualityScore,
+        qualityReasons,
+        errorDetail: ls.error_detail || null,
+      });
+    }
+
+    await Listing.deleteMany({ productId: id });
+    if (listingDocs.length > 0) {
+      await Listing.insertMany(listingDocs);
+    }
+
+    product.omitted_facts = Array.isArray(listingResp.omitted_facts) ? listingResp.omitted_facts : [];
+    product.failed_languages = Array.isArray(listingResp.failed_languages) ? listingResp.failed_languages : [];
+    product.warnings = Array.isArray(listingResp.warnings) ? listingResp.warnings : [];
+    product.insufficientFacts = Boolean(listingResp.insufficientFacts);
+    product.missingDetailSuggestions = Array.isArray(listingResp.missingDetailSuggestions)
+      ? listingResp.missingDetailSuggestions
+      : [];
+    product.listingOutOfDate = false;
+    product.status = product.failed_languages.length > 0 ? "partial" : "completed";
+    await product.save();
+
+    return res.json({
+      listings: listingDocs,
+      failed_languages: product.failed_languages,
+      warnings: product.warnings,
+      omitted_facts: product.omitted_facts,
+      listingOutOfDate: false,
+      insufficientFacts: product.insufficientFacts,
+      missingDetailSuggestions: product.missingDetailSuggestions,
+      status: product.status,
+    });
   } catch (err) {
     return next(err);
   }

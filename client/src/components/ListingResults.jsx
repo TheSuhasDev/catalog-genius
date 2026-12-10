@@ -27,8 +27,10 @@ function formatTimingName(key) {
   return map[key] || key.replace(/_/g, " ");
 }
 
-export default function ListingResults({ product, jobError }) {
+export default function ListingResults({ product, jobError, onRetryLanguage }) {
   const [activeLang, setActiveLang] = useState("en");
+  const [retryingLang, setRetryingLang] = useState("");
+  const [retryErr, setRetryErr] = useState("");
 
   const images = Array.isArray(product.images) ? product.images : [];
   const inputImage =
@@ -49,9 +51,14 @@ export default function ListingResults({ product, jobError }) {
   const listingByLang = new Map(listings.map((item) => [item.lang, item]));
   const activeListing = listingByLang.get(activeLang) || null;
   const activeTabMeta = LANG_TABS.find((t) => t.code === activeLang) || LANG_TABS[0];
-  const claims = Array.isArray(listingByLang.get("en")?.claims)
-    ? listingByLang.get("en").claims
-    : [];
+  const enDoc = listingByLang.get("en");
+  const claims = Array.from(
+    new Map(
+      listings
+        .flatMap((doc) => (Array.isArray(doc.claims) ? doc.claims : []))
+        .map((c) => [`${c.lang || "en"}:${c.text}`, c])
+    ).values()
+  );
 
   const omittedFacts = Array.isArray(product.omitted_facts) ? product.omitted_facts : [];
   const failedLanguages = Array.isArray(product.failed_languages) ? product.failed_languages : [];
@@ -59,6 +66,23 @@ export default function ListingResults({ product, jobError }) {
   const timings = product.timings && typeof product.timings === "object" ? product.timings : {};
   const isPartial = product.status === "partial";
   const hasListings = listings.length > 0;
+  const qualityScore = typeof enDoc?.qualityScore === "number" ? enDoc.qualityScore : null;
+  const qualityReasons = Array.isArray(enDoc?.qualityReasons) ? enDoc.qualityReasons : [];
+  const isFallbackDraft = enDoc?.generatedBy === "fallback";
+
+  async function handleRetry(lang) {
+    if (!onRetryLanguage) return;
+    setRetryingLang(lang);
+    setRetryErr("");
+    try {
+      const targetDoc = listingByLang.get(lang);
+      await onRetryLanguage(targetDoc?._id || product._id, lang);
+    } catch (err) {
+      setRetryErr(err.message || `Retry for ${lang} failed.`);
+    } finally {
+      setRetryingLang("");
+    }
+  }
 
   return (
     <div className="results-column">
@@ -69,17 +93,36 @@ export default function ListingResults({ product, jobError }) {
               {isPartial ? "Partial result" : "Notice"}
             </span>
             <strong>
-              {isPartial
-                ? "Some steps finished with warnings; available outputs are shown below."
-                : "Generation completed with notes."}
+              {failedLanguages.length > 0
+                ? `${failedLanguages.map((l) => (l === "hi" ? "Hindi" : l === "kn" ? "Kannada" : l)).join(" & ")} took longer than expected. Use Retry below or view available outputs.`
+                : "Some steps completed with fallback or warnings."}
             </strong>
           </div>
-          {jobError && <p className="partial-detail">{jobError}</p>}
           {failedLanguages.length > 0 && (
-            <p className="partial-detail">
-              Failed languages: <strong>{failedLanguages.join(", ")}</strong>
-              {warnings.length > 0 ? ` — ${warnings.join(" | ")}` : ""}
-            </p>
+            <div className="retry-row">
+              {failedLanguages.map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  className="btn btn-secondary btn-xs"
+                  disabled={retryingLang === lang}
+                  onClick={() => handleRetry(lang)}
+                >
+                  {retryingLang === lang
+                    ? "Retrying..."
+                    : `Retry ${lang === "hi" ? "Hindi" : lang === "kn" ? "Kannada" : lang}`}
+                </button>
+              ))}
+            </div>
+          )}
+          {retryErr && <p className="row-error">{retryErr}</p>}
+          {(jobError || warnings.length > 0) && (
+            <details className="raw-details">
+              <summary>Details</summary>
+              <p className="partial-detail">
+                {[jobError, ...warnings].filter(Boolean).join(" | ")}
+              </p>
+            </details>
           )}
         </section>
       )}
@@ -195,8 +238,23 @@ export default function ListingResults({ product, jobError }) {
       <section className="card">
         <div className="card-head">
           <div>
-            <h2>Multilingual listing</h2>
-            <p className="muted-line">Read-only verified catalog copy</p>
+            <div className="title-with-badges">
+              <h2>Multilingual listing</h2>
+              {isFallbackDraft && (
+                <span className="badge badge-status status-conflicted" title="Generated via deterministic template after LLM fallback">
+                  Basic draft
+                </span>
+              )}
+              {qualityScore !== null && (
+                <span
+                  className={`badge ${qualityScore >= 75 ? "badge-claim claim-supported" : "badge-claim claim-unsupported"}`}
+                  title={qualityReasons.join("; ")}
+                >
+                  Quality {qualityScore}/100
+                </span>
+              )}
+            </div>
+            <p className="muted-line">Verified catalog copy across English, हिन्दी & ಕನ್ನಡ</p>
           </div>
           <div className="export-actions">
             <a
@@ -226,8 +284,10 @@ export default function ListingResults({ product, jobError }) {
 
         <div className="lang-tabs" role="tablist" aria-label="Listing languages">
           {LANG_TABS.map((tab) => {
-            const available = listingByLang.has(tab.code);
+            const doc = listingByLang.get(tab.code);
+            const available = Boolean(doc);
             const failed = failedLanguages.includes(tab.code);
+            const isFallbackModel = doc?.status === "fallback-model";
             return (
               <button
                 key={tab.code}
@@ -238,6 +298,12 @@ export default function ListingResults({ product, jobError }) {
                 onClick={() => setActiveLang(tab.code)}
               >
                 {tab.label}
+                {available && !failed && (
+                  <span
+                    className={`tab-status-dot ${isFallbackModel ? "dot-fallback" : "dot-ok"}`}
+                    title={isFallbackModel ? `Fallback model (${doc.modelUsed || ""})` : "OK"}
+                  />
+                )}
                 {failed && !available && <span className="tab-dot-fail" title="Failed">!</span>}
               </button>
             );
@@ -299,9 +365,31 @@ export default function ListingResults({ product, jobError }) {
           </div>
         ) : (
           <div className="empty-state">
-            {failedLanguages.includes(activeLang)
-              ? `${activeTabMeta.label} translation could not be generated cleanly and was skipped.`
-              : `No ${activeTabMeta.label} listing is available for this product.`}
+            {failedLanguages.includes(activeLang) ? (
+              <div className="missing-lang-box">
+                <span>
+                  {activeTabMeta.label} translation did not complete yet.
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={retryingLang === activeLang}
+                  onClick={() => handleRetry(activeLang)}
+                >
+                  {retryingLang === activeLang
+                    ? "Retrying..."
+                    : `Retry ${activeTabMeta.label}`}
+                </button>
+              </div>
+            ) : (
+              `No ${activeTabMeta.label} listing is available for this product.`
+            )}
+          </div>
+        )}
+
+        {qualityReasons.length > 0 && (
+          <div className="quality-reasons-box">
+            <strong>Listing quality notes:</strong> {qualityReasons.join(" · ")}
           </div>
         )}
 
@@ -326,14 +414,21 @@ export default function ListingResults({ product, jobError }) {
             <table className="facts-table claims-table">
               <thead>
                 <tr>
+                  <th>Lang</th>
                   <th>Claim</th>
                   <th>Status</th>
                   <th>Source fact</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {claims.map((claim, idx) => (
                   <tr key={idx}>
+                    <td>
+                      <span className="badge badge-category">
+                        {(claim.lang || "en").toUpperCase()}
+                      </span>
+                    </td>
                     <td>{claim.text}</td>
                     <td>
                       <span className={`badge badge-claim claim-${claim.status || "unsupported"}`}>
@@ -341,6 +436,7 @@ export default function ListingResults({ product, jobError }) {
                       </span>
                     </td>
                     <td>{claim.fact_key || "—"}</td>
+                    <td>{claim.action_taken || (claim.status === "supported" ? "kept" : "removed")}</td>
                   </tr>
                 ))}
               </tbody>

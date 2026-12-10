@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 
 from providers.base import DetectorProvider, ImageProvider, TextVisionProvider
 from providers.cloudflare_flux_provider import CloudflareFluxImageProvider
+from providers.cloudflare_text_provider import CloudflareTextProvider
 from providers.default_detector import DefaultDetectorProvider
 from providers.flux_colab_provider import FluxColabImageProvider
 from providers.gemini_provider import GeminiTextVisionProvider
@@ -14,18 +15,23 @@ from providers.openai_provider import OpenAITextVisionProvider
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
 
-def get_text_vision_provider(provider_name: Optional[str] = None) -> TextVisionProvider:
+def get_text_vision_provider(
+    provider_name: Optional[str] = None,
+    model_name: Optional[str] = None,
+) -> TextVisionProvider:
     name = (
         provider_name
         if provider_name is not None
         else os.getenv("TEXT_VISION_PROVIDER", "gemini")
     ).strip().lower()
     if name == "gemini":
-        return GeminiTextVisionProvider()
+        return GeminiTextVisionProvider(model_name=model_name)
     if name == "openai":
-        return OpenAITextVisionProvider()
+        return OpenAITextVisionProvider(model_name=model_name)
+    if name == "cloudflare_text":
+        return CloudflareTextProvider(model=model_name)
     raise ValueError(
-        f"Unknown text-vision provider '{name}'. Supported providers: gemini, openai"
+        f"Unknown text-vision provider '{name}'. Supported providers: gemini, openai, cloudflare_text"
     )
 
 

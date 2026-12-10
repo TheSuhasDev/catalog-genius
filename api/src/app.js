@@ -6,6 +6,7 @@ import jobRoutes from "./routes/jobs.js";
 import authenticateRoutes from "./routes/authenticate.js";
 import verifyRoutes from "./routes/verify.js";
 import usageRoutes from "./routes/usage.js";
+import listingRoutes from "./routes/listings.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
 const app = express();
@@ -25,6 +26,7 @@ app.use("/api/jobs", jobRoutes);
 app.use("/api/authenticate", authenticateRoutes);
 app.use("/api/verify", verifyRoutes);
 app.use("/api/usage", usageRoutes);
+app.use("/api/listings", listingRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

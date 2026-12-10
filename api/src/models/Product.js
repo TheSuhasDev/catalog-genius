@@ -6,9 +6,10 @@ const factSchema = new mongoose.Schema(
     value: { type: mongoose.Schema.Types.Mixed, default: null },
     source: {
       type: String,
-      enum: ["seller_text", "ocr", "vision"],
+      enum: ["seller_text", "seller", "ocr", "vision"],
       required: true,
     },
+    confidence: { type: Number, default: 0.9 },
     status: {
       type: String,
       enum: ["ok", "conflicted", "missing"],
@@ -32,6 +33,9 @@ const productSchema = new mongoose.Schema(
     omitted_facts: { type: [String], default: [] },
     failed_languages: { type: [String], default: [] },
     warnings: { type: [String], default: [] },
+    listingOutOfDate: { type: Boolean, default: false },
+    insufficientFacts: { type: Boolean, default: false },
+    missingDetailSuggestions: { type: [mongoose.Schema.Types.Mixed], default: [] },
     status: {
       type: String,
       enum: ["pending", "processing", "completed", "partial", "failed"],

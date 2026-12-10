@@ -1,14 +1,13 @@
-"""Rule-based + single batched LLM claim verifier for English product listings."""
+"""Rule-based + single batched ResilientLLMClient claim verifier for EN, HI, and KN listings."""
 
 from __future__ import annotations
 
 import logging
 import re
-import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from llm_cache import get_cached_response, log_usage, make_cache_key, set_cached_response
-from providers.factory import get_text_vision_provider
+from providers.base import ProviderError
+from providers.resilient_llm import get_resilient_llm_client
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +37,7 @@ UNSUPPORTED_CLAIM_KEYWORDS = [
     r"\bfresh\b",
     r"\bimported\b",
     r"\bguaranteed\b",
+    r"\bshelf[\s-]*life\b",
 ]
 UNSUPPORTED_CLAIM_RE = re.compile("|".join(UNSUPPORTED_CLAIM_KEYWORDS), re.IGNORECASE)
 
@@ -83,8 +83,7 @@ def _extract_unit_pairs(text: str) -> List[Tuple[str, str]]:
 
 
 def _split_sentences(text: str) -> List[str]:
-    parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", text or "") if p.strip()]
-    return parts
+    return [p.strip() for p in re.split(r"(?<=[.!?।])\s+|\n+", text or "") if p.strip()]
 
 
 def _split_bullet_clauses(bullet: str) -> List[str]:
@@ -94,12 +93,9 @@ def _split_bullet_clauses(bullet: str) -> List[str]:
 
 def _apply_rule_check(
     claim_text: str,
-    usable_facts: List[Dict[str, Any]],
     facts_text_lower: str,
     fact_unit_pairs: List[Tuple[str, str, str]],
 ) -> Optional[Tuple[str, Optional[str]]]:
-    """Return (status, fact_key) if deterministic rules catch a problem, else None."""
-    # 1. Check numbers with units
     claim_pairs = _extract_unit_pairs(claim_text)
     known_pair_set = {(num, unit) for num, unit, _ in fact_unit_pairs}
     known_unit_map: Dict[str, Tuple[str, str]] = {}
@@ -113,7 +109,6 @@ def _apply_rule_check(
                 return ("contradicted", conflict_key)
             return ("unsupported", None)
 
-    # 2. Check unsupported certification / quality words unless present in facts
     for match in UNSUPPORTED_CLAIM_RE.finditer(claim_text):
         phrase = match.group(0).strip().lower()
         normalized_phrase = re.sub(r"[\s-]+", " ", phrase)
@@ -127,14 +122,18 @@ def _apply_rule_check(
 def _build_batch_claim_prompt(
     claims_to_judge: List[Dict[str, Any]],
     usable_facts: List[Dict[str, Any]],
+    conflicted_keys: List[str],
 ) -> str:
     facts_payload = [{"key": f.get("key"), "value": f.get("value")} for f in usable_facts]
     claims_payload = [{"index": c["llm_index"], "text": c["text"]} for c in claims_to_judge]
     return f"""You are a strict catalog claim verifier.
-Compare each atomic English product claim below against ONLY the provided verified Product Facts.
+Compare each atomic product claim below against ONLY the provided Verified Product Facts.
 
 Verified Product Facts (JSON):
 {facts_payload}
+
+Conflicted keys (DO NOT treat any unconfirmed conflicting claim as supported):
+{conflicted_keys}
 
 Atomic Claims to Verify (JSON):
 {claims_payload}
@@ -150,48 +149,55 @@ Rules:
     }}
   ]
 }}
-2. "supported": every detail in the claim comes directly from Verified Product Facts (normal natural phrasing, combining name/brand/category/colours/specs/variants from those facts is fine). Put the primary matching fact key in "fact_key" (e.g. "name", "brand", "specs", "colours", "category", "variants").
-3. "contradicted": the claim directly conflicts with a value in Verified Product Facts. Put that conflicting fact key in "fact_key".
-4. "unsupported": the claim introduces any origin (e.g. "in Kerala"), material, certification, benefit, usage, audience, packaging, or specification NOT present in Verified Product Facts. Put "fact_key": null.
-5. Judge EVERY index in the input list once. Do not omit any claim.
+2. "supported": every detail in the claim comes directly from Verified Product Facts. Put the primary matching fact key in "fact_key".
+3. "contradicted": the claim conflicts with a value in Verified Product Facts or uses an unresolved conflicted key differently.
+4. "unsupported": the claim introduces ANY origin, material, certification, benefit, shelf life, price, usage, audience, or quantity NOT present in Verified Product Facts. Set "fact_key": null.
+5. Judge EVERY index once.
 """
 
 
 def _judge_remaining_with_llm(
     claims_to_judge: List[Dict[str, Any]],
     usable_facts: List[Dict[str, Any]],
-) -> Tuple[Dict[int, Tuple[str, Optional[str]]], Optional[Dict[str, int]], str, str]:
+    conflicted_keys: List[str],
+) -> Tuple[Dict[int, Tuple[str, Optional[str]]], Dict[str, int], str]:
     if not claims_to_judge:
-        return {}, None, "", ""
+        return {}, {"calls": 0, "input_tokens": 0, "output_tokens": 0}, ""
 
-    provider = get_text_vision_provider("openai")
-    provider_name = getattr(provider, "provider_name", "openai")
-    model_name = getattr(provider, "model_name", "unknown")
+    def _validate(raw: Any) -> Dict[str, Any]:
+        if not isinstance(raw, dict) or not isinstance(raw.get("results"), list):
+            raise ValueError("Claim judge JSON must contain a 'results' list")
+        return raw
 
+    prompt = _build_batch_claim_prompt(claims_to_judge, usable_facts, conflicted_keys)
     cache_input = {
+        "v": 2,
         "claims": [c["text"] for c in claims_to_judge],
         "facts": [{"key": f.get("key"), "value": f.get("value")} for f in usable_facts],
+        "conflicted": conflicted_keys,
     }
-    ckey = make_cache_key(provider_name, model_name, "verify_claims", cache_input)
-    cached = get_cached_response(ckey)
 
-    t0 = time.perf_counter()
-    usage: Optional[Dict[str, int]] = None
-    if cached is not None and isinstance(cached, dict) and isinstance(cached.get("results"), list):
-        log_usage(provider_name, model_name, "verify_claims", cached=True, seconds=round(time.perf_counter() - t0, 4))
-        raw = cached
-    else:
-        prompt = _build_batch_claim_prompt(claims_to_judge, usable_facts)
-        raw = provider.extract_json(prompt=prompt, reasoning_effort="low")
-        usage = getattr(provider, "last_usage", None)
-        elapsed = round(time.perf_counter() - t0, 4)
-        if isinstance(raw, dict) and isinstance(raw.get("results"), list):
-            set_cached_response(ckey, raw)
-        log_usage(provider_name, model_name, "verify_claims", cached=False, seconds=elapsed)
+    client = get_resilient_llm_client()
+    try:
+        res = client.extract_json(
+            task="verify_claims",
+            prompt=prompt,
+            preferred_provider="openai",
+            cache_input=cache_input,
+            validator=_validate,
+            reasoning_effort="low",
+        )
+        raw = res.data
+        usage = res.usage_dict
+        provider_label = f"{res.provider}:{res.model}"
+    except ProviderError as exc:
+        logger.warning("LLM claim verifier unavailable (%s); falling back to strict lexical match.", exc.message)
+        raw = {"results": []}
+        usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+        provider_label = "rule_fallback"
 
     verdicts: Dict[int, Tuple[str, Optional[str]]] = {}
-    results = raw.get("results", []) if isinstance(raw, dict) else []
-    for item in results:
+    for item in raw.get("results", []):
         if not isinstance(item, dict):
             continue
         idx = item.get("index")
@@ -204,7 +210,7 @@ def _judge_remaining_with_llm(
         fact_key_str = str(fact_key).strip() if fact_key not in (None, "", "null") else None
         verdicts[idx] = (status, fact_key_str if status != "unsupported" else None)
 
-    return verdicts, usage, provider_name, model_name
+    return verdicts, usage, provider_label
 
 
 def _fallback_title(usable_facts: List[Dict[str, Any]], original_title: str) -> str:
@@ -220,13 +226,18 @@ def verify_claims(
     listing_en: Dict[str, Any],
     facts: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """Verify atomic claims in English listing against verified facts and drop failing sentences/bullets."""
+    """Verify atomic claims in English listing against facts and return cleaned listing + actions."""
     usable_facts = [
         f
         for f in (facts or [])
         if isinstance(f, dict)
         and str(f.get("status", "")).lower() not in ("missing", "conflicted")
         and str(_flatten_value(f.get("value"))).strip()
+    ]
+    conflicted_keys = [
+        str(f.get("key", "")).strip()
+        for f in (facts or [])
+        if isinstance(f, dict) and str(f.get("status", "")).lower() == "conflicted" and f.get("key")
     ]
 
     facts_text_parts: List[str] = []
@@ -239,9 +250,7 @@ def verify_claims(
             fact_unit_pairs.append((num, unit, fkey))
     facts_text_lower = " ".join(facts_text_parts).lower()
 
-    # Collect atomic claims with origin pointers so failing sentences/bullets can be removed cleanly
     atomic_claims: List[Dict[str, Any]] = []
-
     title = str(listing_en.get("title", "")).strip()
     if title:
         atomic_claims.append({"field": "title", "item_index": 0, "text": title})
@@ -256,21 +265,19 @@ def verify_claims(
     for s_idx, sent in enumerate(desc_sentences):
         atomic_claims.append({"field": "description", "item_index": s_idx, "text": sent})
 
-    # Pass 1: deterministic rule checks
+    # Pass 1: deterministic rules
     llm_queue: List[Dict[str, Any]] = []
     for claim in atomic_claims:
-        rule_verdict = _apply_rule_check(
-            claim["text"], usable_facts, facts_text_lower, fact_unit_pairs
-        )
+        rule_verdict = _apply_rule_check(claim["text"], facts_text_lower, fact_unit_pairs)
         if rule_verdict is not None:
             claim["status"], claim["fact_key"] = rule_verdict
         else:
             claim["llm_index"] = len(llm_queue)
             llm_queue.append(claim)
 
-    # Pass 2: ONE batched LLM call for remaining claims
-    llm_verdicts, claims_usage, claims_prov, claims_model = _judge_remaining_with_llm(
-        llm_queue, usable_facts
+    # Pass 2: ONE batched ResilientLLMClient call for remaining claims
+    llm_verdicts, claims_usage, claims_prov = _judge_remaining_with_llm(
+        llm_queue, usable_facts, conflicted_keys
     )
     for claim in llm_queue:
         verdict = llm_verdicts.get(claim["llm_index"])
@@ -280,20 +287,30 @@ def verify_claims(
         else:
             claim["status"], claim["fact_key"] = verdict
 
-    # Build cleaned listing by removing unsupported/contradicted items
-    bad_title = any(
-        c["field"] == "title" and c["status"] != "supported" for c in atomic_claims
-    )
-    bad_bullet_indices = {
-        c["item_index"]
-        for c in atomic_claims
-        if c["field"] == "bullet" and c["status"] != "supported"
-    }
-    bad_desc_indices = {
-        c["item_index"]
-        for c in atomic_claims
-        if c["field"] == "description" and c["status"] != "supported"
-    }
+    # Pass 3: compute action_taken & drop unsupported/contradicted items from cleaned copy
+    bad_title = False
+    bad_bullet_indices = set()
+    bad_desc_indices = set()
+
+    for c in atomic_claims:
+        st = c["status"]
+        if st == "supported":
+            c["action_taken"] = "kept"
+        elif c.get("fact_key") in conflicted_keys:
+            c["action_taken"] = "seller to confirm"
+            if c["field"] == "bullet":
+                bad_bullet_indices.add(c["item_index"])
+            elif c["field"] == "description":
+                bad_desc_indices.add(c["item_index"])
+        else:
+            c["action_taken"] = "removed"
+            if c["field"] == "title":
+                bad_title = True
+                c["action_taken"] = "seller to confirm"
+            elif c["field"] == "bullet":
+                bad_bullet_indices.add(c["item_index"])
+            elif c["field"] == "description":
+                bad_desc_indices.add(c["item_index"])
 
     cleaned = dict(listing_en)
     if bad_title:
@@ -306,15 +323,19 @@ def verify_claims(
     if cleaned_desc_sents:
         cleaned["description"] = " ".join(cleaned_desc_sents)
     else:
-        # Safe factual sentence if every original sentence failed verification
-        name_val = next((str(f["value"]).strip() for f in usable_facts if f.get("key") == "name" and f.get("value")), "Product")
+        name_val = next(
+            (str(f["value"]).strip() for f in usable_facts if f.get("key") == "name" and f.get("value")),
+            "Product",
+        )
         cleaned["description"] = f"{name_val}."
 
     claims_table = [
         {
+            "lang": "en",
             "text": c["text"],
             "status": c["status"],
             "fact_key": c.get("fact_key"),
+            "action_taken": c["action_taken"],
         }
         for c in atomic_claims
     ]
@@ -323,5 +344,127 @@ def verify_claims(
         "cleaned_listing": cleaned,
         "claims": claims_table,
         "usage": claims_usage,
-        "provider": f"{claims_prov}:{claims_model}" if claims_prov else None,
+        "provider": claims_prov,
     }
+
+
+def verify_multilingual_claims(
+    hi_listing: Optional[Dict[str, Any]],
+    kn_listing: Optional[Dict[str, Any]],
+    facts: List[Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, int]]]:
+    """Compare translated Hindi and Kannada claims against verified Product Facts in one batched call."""
+    usable_facts = [
+        f
+        for f in (facts or [])
+        if isinstance(f, dict)
+        and str(f.get("status", "")).lower() not in ("missing", "conflicted")
+        and str(_flatten_value(f.get("value"))).strip()
+    ]
+    fact_unit_pairs: List[Tuple[str, str, str]] = []
+    facts_text_parts: List[str] = []
+    for f in usable_facts:
+        fkey = str(f.get("key", "")).strip()
+        fval_str = _flatten_value(f.get("value"))
+        facts_text_parts.append(f"{fkey} {fval_str}")
+        for num, unit in _extract_unit_pairs(fval_str):
+            fact_unit_pairs.append((num, unit, fkey))
+    facts_text_lower = " ".join(facts_text_parts).lower()
+
+    items: List[Dict[str, Any]] = []
+    for lang_code, block in (("hi", hi_listing), ("kn", kn_listing)):
+        if not block or not isinstance(block, dict):
+            continue
+        title = str(block.get("title", "")).strip()
+        if title:
+            items.append({"lang": lang_code, "text": title})
+        for b in block.get("bullets") or []:
+            if str(b).strip():
+                items.append({"lang": lang_code, "text": str(b).strip()})
+        for s in _split_sentences(str(block.get("description", "")).strip()):
+            items.append({"lang": lang_code, "text": s})
+
+    if not items:
+        return [], None
+
+    rule_flagged: Dict[int, Tuple[str, Optional[str]]] = {}
+    llm_items: List[Dict[str, Any]] = []
+    for idx, item in enumerate(items):
+        rv = _apply_rule_check(item["text"], facts_text_lower, fact_unit_pairs)
+        if rv is not None:
+            rule_flagged[idx] = rv
+        else:
+            llm_items.append({"index": idx, "lang": item["lang"], "text": item["text"]})
+
+    llm_verdicts: Dict[int, Dict[str, Any]] = {}
+    usage_out: Optional[Dict[str, int]] = None
+    if llm_items:
+        facts_payload = [{"key": f.get("key"), "value": f.get("value")} for f in usable_facts]
+        prompt = f"""You are a multilingual catalog claim auditor.
+Check each Hindi ("hi") and Kannada ("kn") claim against the Verified Product Facts below.
+
+Verified Product Facts:
+{facts_payload}
+
+Localized Claims:
+{llm_items}
+
+Return STRICT JSON ONLY:
+{{
+  "results": [
+    {{
+      "index": 0,
+      "status": "supported" | "unsupported" | "contradicted",
+      "fact_key": "<matching fact key from facts or null>"
+    }}
+  ]
+}}
+Rules:
+- Judge meaning faithfully across Hindi/Kannada and English facts (e.g. "सेब" matches Apple, "ಕೆಂಪು" matches red, "100 g" matches 100 g).
+- Mark "unsupported" (with fact_key null) if ANY claim introduces weight, origin, certification, material, or benefit not in Verified Product Facts.
+- Mark "contradicted" if a number or attribute disagrees with the facts.
+"""
+        try:
+            res = get_resilient_llm_client().extract_json(
+                task="verify_claims_multilingual",
+                prompt=prompt,
+                preferred_provider="openai",
+                cache_input={"claims": llm_items, "facts": facts_payload},
+                validator=lambda r: r if isinstance(r, dict) and isinstance(r.get("results"), list) else (_ for _ in ()).throw(ValueError("Missing results list")),
+                reasoning_effort="low",
+            )
+            usage_out = res.usage_dict
+            for r in res.data.get("results", []):
+                if isinstance(r, dict) and isinstance(r.get("index"), int):
+                    llm_verdicts[r["index"]] = r
+        except ProviderError as exc:
+            logger.warning("Multilingual claim check unavailable (%s); skipping.", exc.message)
+
+    out_claims: List[Dict[str, Any]] = []
+    for idx, item in enumerate(items):
+        if idx in rule_flagged:
+            st, fkey = rule_flagged[idx]
+        else:
+            v = llm_verdicts.get(idx)
+            if v:
+                st = str(v.get("status", "unsupported")).lower()
+                if st not in ("supported", "unsupported", "contradicted"):
+                    st = "unsupported"
+                fk = v.get("fact_key")
+                fkey = str(fk).strip() if fk not in (None, "", "null") and st != "unsupported" else None
+            else:
+                # If LLM check skipped offline, note cleanly rather than inventing verdicts
+                st = "supported" if not llm_items else "unsupported"
+                fkey = None
+
+        out_claims.append(
+            {
+                "lang": item["lang"],
+                "text": item["text"],
+                "status": st,
+                "fact_key": fkey,
+                "action_taken": "kept" if st == "supported" else "seller to confirm",
+            }
+        )
+
+    return out_claims, usage_out

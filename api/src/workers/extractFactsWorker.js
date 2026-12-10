@@ -9,7 +9,7 @@ import { Listing } from "../models/Listing.js";
 import { TrustCard } from "../models/TrustCard.js";
 import { EXTRACT_FACTS_QUEUE } from "../queues/extractFactsQueue.js";
 
-const VALID_SOURCES = new Set(["seller_text", "ocr", "vision"]);
+const VALID_SOURCES = new Set(["seller_text", "seller", "ocr", "vision"]);
 const VALID_STATUSES = new Set(["ok", "conflicted", "missing"]);
 const AI_TIMEOUT_MS = 120_000;
 
@@ -25,6 +25,7 @@ function normalizeFacts(rawFacts) {
       key: item.key.trim(),
       value: item.value ?? null,
       source: VALID_SOURCES.has(item.source) ? item.source : "vision",
+      confidence: typeof item.confidence === "number" ? item.confidence : 0.9,
       status: VALID_STATUSES.has(item.status) ? item.status : "ok",
       alternatives: Array.isArray(item.alternatives) ? item.alternatives : [],
     }));
@@ -238,12 +239,22 @@ async function runTextBranch({ productId, facts }) {
     const listingDocs = [];
     const missingLangs = [];
     const claims = Array.isArray(listingResp?.claims) ? listingResp.claims : [];
+    const langStatusMap = listingResp?.language_status || {};
+    const generatedBy = listingResp?.generatedBy === "fallback" ? "fallback" : "llm";
+    const promptVersion = String(listingResp?.promptVersion || "v3");
+    const qualityScore =
+      typeof listingResp?.qualityScore === "number" ? listingResp.qualityScore : null;
+    const qualityReasons = Array.isArray(listingResp?.qualityReasons)
+      ? listingResp.qualityReasons.map(String)
+      : [];
+
     for (const lang of ["en", "hi", "kn"]) {
       const block = listingResp?.[lang];
       if (!block || typeof block !== "object") {
         missingLangs.push(lang);
         continue;
       }
+      const ls = langStatusMap[lang] || {};
       listingDocs.push({
         productId,
         lang,
@@ -253,7 +264,14 @@ async function runTextBranch({ productId, facts }) {
         attributes: block.attributes && typeof block.attributes === "object" ? block.attributes : {},
         tags: Array.isArray(block.tags) ? block.tags : [],
         category: String(block.category || ""),
-        claims: lang === "en" ? claims : [],
+        claims: lang === "en" ? claims : claims.filter((c) => c.lang === lang),
+        status: ls.status || "ok",
+        modelUsed: String(ls.model || listingResp?.providers?.[lang] || ""),
+        generatedBy,
+        promptVersion,
+        qualityScore,
+        qualityReasons,
+        errorDetail: ls.error_detail || null,
       });
     }
 
@@ -276,7 +294,7 @@ async function runTextBranch({ productId, facts }) {
     const usageMap = listingResp?.usage && typeof listingResp.usage === "object" ? listingResp.usage : {};
     for (const block of Object.values(usageMap)) {
       const counts = extractUsageCounts(block);
-      llmCalls += counts.calls;
+      llmCalls += Number(block?.calls ?? counts.calls ?? 0);
       inputTokens += counts.inputTokens;
       outputTokens += counts.outputTokens;
     }
@@ -284,11 +302,20 @@ async function runTextBranch({ productId, facts }) {
     return {
       ok: true,
       seconds: roundSeconds(Date.now() - t0),
-      llmUsage: { llm_calls: llmCalls, input_tokens: inputTokens, output_tokens: outputTokens },
+      llmUsage: {
+        llm_calls: Math.max(1, llmCalls),
+        input_tokens: inputTokens,
+        output_tokens: outputTokens,
+        calls: Array.isArray(listingResp?.calls) ? listingResp.calls : [],
+      },
       listingDocs,
       omittedFacts,
       failedLanguages,
       warnings,
+      insufficientFacts: Boolean(listingResp?.insufficientFacts),
+      missingDetailSuggestions: Array.isArray(listingResp?.missingDetailSuggestions)
+        ? listingResp.missingDetailSuggestions
+        : [],
     };
   } catch (err) {
     return {
@@ -451,22 +478,48 @@ export async function processExtractFacts(bullJob) {
 
     await Product.findByIdAndUpdate(productId, {
       status: finalStatus,
+      listingOutOfDate: false,
       ...(textResult.ok
         ? {
             omitted_facts: omittedFacts,
             failed_languages: failedLanguages,
             warnings,
+            insufficientFacts: Boolean(textResult.insufficientFacts),
+            missingDetailSuggestions: textResult.missingDetailSuggestions || [],
           }
         : {}),
     });
 
     const factsCounts = extractUsageCounts(factsResp?.usage);
+    const factCallCount = Math.max(1, Number(factsResp?.usage?.calls ?? factsCounts.calls ?? 1));
+    const totalInTokens = factsCounts.inputTokens + (textResult.llmUsage?.input_tokens || 0);
+    const totalOutTokens = factsCounts.outputTokens + (textResult.llmUsage?.output_tokens || 0);
+    const totalImageGenCalls = imageResult.imageGenCalls || 0;
+    const totalGpuSeconds = Number((imageResult.gpuSeconds || 0).toFixed(3));
+    const shadowCostInr =
+      (totalInTokens / 1_000_000) * env.SHADOW_LLM_INPUT_INR_PER_1M +
+      (totalOutTokens / 1_000_000) * env.SHADOW_LLM_OUTPUT_INR_PER_1M +
+      (totalGpuSeconds / 3600) * env.SHADOW_GPU_INR_PER_HOUR +
+      totalImageGenCalls * env.SHADOW_IMAGE_GEN_INR_PER_IMAGE;
+
     const totalUsage = {
-      llm_calls: factsCounts.calls + (textResult.llmUsage?.llm_calls || 0),
-      input_tokens: factsCounts.inputTokens + (textResult.llmUsage?.input_tokens || 0),
-      output_tokens: factsCounts.outputTokens + (textResult.llmUsage?.output_tokens || 0),
-      image_gen_calls: imageResult.imageGenCalls || 0,
-      gpu_seconds: Number((imageResult.gpuSeconds || 0).toFixed(3)),
+      llm_calls: factCallCount + (textResult.llmUsage?.llm_calls || 0),
+      input_tokens: totalInTokens,
+      output_tokens: totalOutTokens,
+      image_gen_calls: totalImageGenCalls,
+      gpu_seconds: totalGpuSeconds,
+      api_cost_inr: 0,
+      shadow_cost_inr: Number(shadowCostInr.toFixed(4)),
+      calls: [
+        {
+          task: "extract_facts",
+          provider: factsResp?.provider || "gemini",
+          model: factsResp?.model || "",
+          cached: Boolean(factsResp?.cached),
+          ...factsCounts,
+        },
+        ...(textResult.llmUsage?.calls || []),
+      ],
     };
 
     await updateJobState(jobId, bullJob, {

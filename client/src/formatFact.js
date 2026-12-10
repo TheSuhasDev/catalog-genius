@@ -21,7 +21,7 @@ export function formatFactValue(value) {
 }
 
 export function formatSourceLabel(source) {
-  if (source === "seller_text") return "seller text";
+  if (source === "seller_text" || source === "seller") return "seller";
   if (source === "ocr") return "OCR";
   if (source === "vision") return "vision";
   return source || "unknown";

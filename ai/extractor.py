@@ -1,31 +1,56 @@
+"""Structured product fact extractor merging up to 3 photos (vision + per-photo OCR) and seller text."""
+
+from __future__ import annotations
+
 import hashlib
 import io
-import time
 from typing import Any, Dict, List, Optional, Set
 
 import httpx
 from fastapi import HTTPException
 from PIL import Image
 
-from llm_cache import get_cached_response, log_usage, make_cache_key, set_cached_response
-from ocr_client import extract_ocr_lines
+from ocr_client import extract_ocr_per_image
 from providers.base import ImageInput, ProviderError, TextVisionProvider
-from providers.factory import get_text_vision_provider
+from providers.resilient_llm import get_resilient_llm_client
 
 CANONICAL_KEYS = (
     "name",
-    "category",
+    "variety_type",
     "brand",
+    "category",
+    "colours",
+    "material",
+    "size_weight_quantity",
+    "pack_type",
+    "visible_text",
+    "shape",
+    "condition",
+    "features",
     "variants",
     "specs",
-    "visible_text",
-    "colours",
 )
 REQUIRED_KEYS = ("name", "category", "brand")
-ALL_SOURCES = {"seller_text", "ocr", "vision"}
+ALL_SOURCES = {"seller_text", "seller", "ocr", "vision"}
 VALID_STATUSES = {"ok", "conflicted", "missing"}
 
-MAX_IMAGE_BYTES = 15 * 1024 * 1024  # 15 MB safety cap for downloads
+KEY_ALIASES = {
+    "variety": "variety_type",
+    "type": "variety_type",
+    "variety/type": "variety_type",
+    "size": "size_weight_quantity",
+    "weight": "size_weight_quantity",
+    "quantity": "size_weight_quantity",
+    "size/weight/quantity": "size_weight_quantity",
+    "packaging": "pack_type",
+    "pack type": "pack_type",
+    "pack": "pack_type",
+    "color": "colours",
+    "colors": "colours",
+    "colour": "colours",
+}
+
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
 PIL_FORMAT_TO_MIME = {
     "JPEG": "image/jpeg",
     "PNG": "image/png",
@@ -95,7 +120,7 @@ async def download_images(image_urls: List[str]) -> List[ImageInput]:
 
 
 def build_extraction_prompt(seller_text: str, ocr_lines: List[str], has_images: bool) -> str:
-    """Build strict JSON extraction prompt combining seller_text, ocr, and vision."""
+    """Build strict JSON extraction prompt combining seller_text, per-photo ocr, and vision."""
     allowed_sources = []
     if seller_text:
         allowed_sources.append('"seller_text"')
@@ -110,14 +135,19 @@ def build_extraction_prompt(seller_text: str, ocr_lines: List[str], has_images: 
     return f"""You are a strict product-catalog fact extractor.
 Extract structured product facts ONLY from the provided evidence.
 
-Allowed output keys (use ONLY these keys):
-- name
-- category
-- brand
-- variants
-- specs
-- visible_text
-- colours
+Allowed output keys (use ONLY these canonical keys):
+- name (clear generic/product name, e.g. "Red Apple", "Haldi Powder", "Sleeveless Kurta", "Organic Green Tea")
+- variety_type (e.g. "loose leaf", "turmeric powder", "sleeveless ethnic wear" if observed/stated)
+- brand (EXACT full brand name as printed or written; "missing" with "" if absent)
+- category (clear product category such as "Produce", "Packaged Goods", "Apparel", "Handicraft", "Tea")
+- colours (list of clearly visible/stated colours)
+- material (e.g. "cotton", "brass", "tin" if stated or clearly obvious like "apple"/"natural fruit" omit if unsure)
+- size_weight_quantity (exact weight, volume, dimensions, or count seen on label or text, e.g. "100 g", "200 g")
+- pack_type (e.g. "pouch", "tin", "loose", "jar", "bottle", "box" if visible or stated)
+- visible_text (exact words/lines printed on the product packaging/label ONLY when images are provided)
+- shape (visual form/silhouette, e.g. "round whole fruit", "stand-up rectangular pouch", "long knee-length tunic")
+- condition (e.g. "fresh whole", "new packaged", "new")
+- features (notable visual/factual traits, e.g. ["stem and leaf intact", "mandarin collar", "chest pocket", "glossy skin"])
 
 Available sources for this request: {", ".join(allowed_sources)}
 
@@ -126,9 +156,10 @@ Rules:
 {{
   "facts": [
     {{
-      "key": "<one of the 7 keys above>",
+      "key": "<one of the canonical keys above>",
       "value": "<string, list, or object from the primary source>",
       "source": "seller_text" | "ocr" | "vision",
+      "confidence": 0.95,
       "status": "ok" | "conflicted" | "missing",
       "alternatives": [
         {{"value": "<conflicting value>", "source": "seller_text" | "ocr" | "vision"}}
@@ -136,21 +167,20 @@ Rules:
     }}
   ]
 }}
-2. Every fact MUST keep the exact source it came from:
+2. Source fidelity:
    - "seller_text": explicitly stated in the seller description below.
-   - "ocr": explicitly present in the OCR text below.
-   - "vision": directly observed visually in the provided images.
-3. Visual inference & strict anti-hallucination:
-   - When images are provided, you MAY identify the item's obvious "name" and infer "category" and "colours" from what is clearly visible (for example, a photo of an apple has category "Fruit" and colours ["red"]).
-   - For "brand", extract the FULL brand name exactly as written (for example "Surya Spices", never shorten to a single word).
-   - You MUST NEVER guess "brand", weight, size, material, or other "specs" or "variants" that you cannot clearly see or read in the image, OCR text, or seller description.
-   - Keep status "missing" with value "" for "brand" whenever no brand is clearly visible in the image or written in the OCR text or seller description.
+   - "ocr": explicitly printed in the OCR text lines below.
+   - "vision": directly observed visually in the provided photos.
+3. Multi-photo merging & conflicts:
+   - You may receive 1 to 3 photos (front/back/angles or multiple uploads). Read OCR and visual details across ALL photos.
+   - Merge compatible details (for example, front brand + back weight OCR).
+   - If two photos, OCR lines, or seller_text DISAGREE on a key (including different weights, colours, or different products in different photos), ALWAYS output the primary photo/source value in "value", set "status": "conflicted", and list the disagreeing value(s) in "alternatives". NEVER return all keys as "missing" when products differ across photos—pick Image 1's item and flag conflicts!
+4. Anti-hallucination:
+   - You MAY infer obvious visual traits like "name", "category", "colours", "shape", "pack_type", "condition", and visual "features" (e.g. collar style, pocket, glossy skin, leaf intact) from clearly visible details.
+   - NEVER guess "brand", "material" (unless obviously visible/written), "size_weight_quantity", origin, certifications, or specs you cannot see or read!
+   - Keep "brand" with "value": "", "status": "missing", "confidence": 0.0 when no brand is visible or stated.
    - If no images are provided (text-only input), NEVER create a "visible_text" fact.
-4. If two sources disagree on the same key (for example seller_text says "200 g" and ocr/vision says "100 g"), set "status": "conflicted", put one value in "value" (with its "source"), and put the disagreeing value(s) in "alternatives" each with its "source".
-5. If a key is not present in any available source:
-   - For "name", "category", or "brand": include it with "value": "", "status": "missing", "alternatives": [].
-   - For "variants", "specs", "visible_text", "colours": omit the key if nothing is observed or stated.
-6. Never invent facts beyond what is explicitly stated or clearly visible.
+5. For "name", "category", or "brand": ALWAYS include the key (with "status": "missing" and "value": "" if absent). Omit optional keys that have no evidence.
 
 Seller Description (source = "seller_text"):
 {seller_block}
@@ -170,24 +200,23 @@ def _is_empty_value(val: Any) -> bool:
     return False
 
 
-def _normalize_alternatives(raw_alts: Any, allowed_sources: Set[str]) -> List[Dict[str, Any]]:
-    if not isinstance(raw_alts, list):
-        return []
+def _sanitize_source(raw_source: Any, allowed_sources: Set[str], fallback_source: str) -> str:
+    src = str(raw_source or "").strip().lower()
+    if src == "seller":
+        src = "seller_text"
+    if src in allowed_sources:
+        return src
+    return fallback_source
 
-    normalized: List[Dict[str, Any]] = []
-    for item in raw_alts:
-        if isinstance(item, dict):
-            val = item.get("value")
-            src = item.get("source")
-            if _is_empty_value(val):
-                continue
-            if src not in allowed_sources:
-                continue
-            normalized.append({"value": val, "source": src})
-        elif not _is_empty_value(item):
-            fallback_src = "seller_text" if allowed_sources == {"seller_text"} else "vision"
-            normalized.append({"value": item, "source": fallback_src})
-    return normalized
+
+def _default_confidence(source: str, status: str) -> float:
+    if status == "missing":
+        return 0.0
+    if source in ("seller_text", "seller", "ocr"):
+        return 0.95
+    if status == "conflicted":
+        return 0.65
+    return 0.85
 
 
 def normalize_extracted_facts(
@@ -196,7 +225,6 @@ def normalize_extracted_facts(
     has_seller_text: bool,
     has_ocr_text: bool,
 ) -> List[Dict[str, Any]]:
-    """Enforce source attribution, conflict formatting, and missing-key rules."""
     allowed_sources: Set[str] = set()
     if has_seller_text:
         allowed_sources.add("seller_text")
@@ -205,41 +233,72 @@ def normalize_extracted_facts(
         if has_ocr_text:
             allowed_sources.add("ocr")
 
-    default_source = "seller_text" if (has_seller_text and not has_images) else "vision"
+    default_source = "vision" if has_images else "seller_text"
+    allowed_keys_set = set(CANONICAL_KEYS)
 
     by_key: Dict[str, Dict[str, Any]] = {}
     for item in raw_facts:
         if not isinstance(item, dict):
             continue
-        key = str(item.get("key", "")).strip()
-        if key not in CANONICAL_KEYS:
+        raw_key = str(item.get("key", "")).strip().lower().replace(" ", "_")
+        key = KEY_ALIASES.get(raw_key, raw_key)
+        if key not in allowed_keys_set:
             continue
+
         if not has_images and key == "visible_text":
             continue
 
-        val = item.get("value")
-        src = item.get("source")
-        status = item.get("status", "ok")
-        alternatives = _normalize_alternatives(item.get("alternatives"), allowed_sources)
-
-        if src not in allowed_sources:
-            continue
-
-        if _is_empty_value(val):
-            continue
-
+        src = _sanitize_source(item.get("source"), allowed_sources, default_source)
+        status = str(item.get("status", "ok")).strip().lower()
         if status not in VALID_STATUSES:
             status = "ok"
 
+        val = item.get("value", "")
+        raw_alts = item.get("alternatives")
+        alternatives: List[Dict[str, Any]] = []
+        if isinstance(raw_alts, list):
+            for alt in raw_alts:
+                if isinstance(alt, dict) and not _is_empty_value(alt.get("value")):
+                    alternatives.append(
+                        {
+                            "value": alt.get("value"),
+                            "source": _sanitize_source(alt.get("source"), allowed_sources, default_source),
+                        }
+                    )
+
+        raw_conf = item.get("confidence")
+        try:
+            conf = float(raw_conf) if raw_conf is not None else _default_confidence(src, status)
+        except (TypeError, ValueError):
+            conf = _default_confidence(src, status)
+        conf = round(max(0.0, min(1.0, conf)), 2)
+
         if key in by_key:
-            existing = by_key[key]
-            if existing["value"] != val:
-                existing["status"] = "conflicted"
-                existing["alternatives"].append({"value": val, "source": src})
-            for alt in alternatives:
-                if alt not in existing["alternatives"] and alt["value"] != existing["value"]:
-                    existing["alternatives"].append(alt)
-                    existing["status"] = "conflicted"
+            # Merge repeated keys across sources as conflict when values disagree
+            prev = by_key[key]
+            if not _is_empty_value(val) and prev["value"] != val:
+                if _is_empty_value(prev["value"]):
+                    prev["value"] = val
+                    prev["source"] = src
+                    prev["status"] = "ok"
+                    prev["confidence"] = conf
+                else:
+                    alt_entry = {"value": val, "source": src}
+                    if alt_entry not in prev["alternatives"]:
+                        prev["alternatives"].append(alt_entry)
+                    prev["status"] = "conflicted"
+            continue
+
+        if _is_empty_value(val):
+            if key in REQUIRED_KEYS:
+                by_key[key] = {
+                    "key": key,
+                    "value": "",
+                    "source": src,
+                    "confidence": 0.0,
+                    "status": "missing",
+                    "alternatives": [],
+                }
             continue
 
         deduped_alts: List[Dict[str, Any]] = []
@@ -249,15 +308,14 @@ def normalize_extracted_facts(
 
         if deduped_alts:
             status = "conflicted"
-        elif status == "conflicted":
-            status = "ok"
-        elif status == "missing":
+        elif status in ("conflicted", "missing"):
             status = "ok"
 
         by_key[key] = {
             "key": key,
             "value": val,
             "source": src,
+            "confidence": conf,
             "status": status,
             "alternatives": deduped_alts,
         }
@@ -268,6 +326,7 @@ def normalize_extracted_facts(
                 "key": req_key,
                 "value": "",
                 "source": default_source,
+                "confidence": 0.0,
                 "status": "missing",
                 "alternatives": [],
             }
@@ -280,14 +339,13 @@ def extract_facts_with_meta(
     description: str,
     provider: Optional[TextVisionProvider] = None,
 ) -> Dict[str, Any]:
-    """Run optional OCR + Gemini TextVisionProvider (cached) and normalize facts plus usage metadata."""
+    """Run per-photo OCR + ResilientLLMClient (with fallback/cache) and normalize facts."""
     seller_text = description.strip()
-    ocr_lines = extract_ocr_lines([img.data for img in images]) if images else []
-
-    # Facts extraction stays on Gemini unless an explicit test provider is passed
-    active_provider = provider or get_text_vision_provider("gemini")
-    provider_name = getattr(active_provider, "provider_name", "gemini")
-    model_name = getattr(active_provider, "model_name", type(active_provider).__name__)
+    per_image_ocr, ocr_checked = extract_ocr_per_image([img.data for img in images]) if images else ([], False)
+    ocr_lines: List[str] = []
+    for idx, lines in enumerate(per_image_ocr, start=1):
+        for line in lines:
+            ocr_lines.append(f"[Photo {idx} OCR] {line}")
 
     prompt = build_extraction_prompt(
         seller_text=seller_text,
@@ -296,52 +354,67 @@ def extract_facts_with_meta(
     )
 
     image_hashes = [hashlib.sha256(img.data).hexdigest() for img in images]
-    cache_key = make_cache_key(
-        provider=provider_name,
-        model=model_name,
+
+    def _validate_facts_json(raw: Any) -> Dict[str, Any]:
+        if not isinstance(raw, dict) or not isinstance(raw.get("facts"), list):
+            raise ValueError("Response JSON did not contain a valid 'facts' list.")
+        return raw
+
+    client = get_resilient_llm_client()
+    res = client.extract_json(
         task="extract_facts",
-        input_data={"prompt": prompt, "image_hashes": image_hashes},
+        prompt=prompt,
+        images=images if images else None,
+        preferred_provider="gemini",
+        cache_input={
+            "prompt_v": 3,
+            "seller_text": seller_text,
+            "ocr_lines": ocr_lines,
+            "image_hashes": image_hashes,
+        },
+        validator=_validate_facts_json,
+        allow_cache=(provider is None),
+        explicit_provider=provider,
     )
 
-    t0 = time.perf_counter()
-    raw_result = get_cached_response(cache_key) if provider is None else None
-    usage: Optional[Dict[str, int]] = None
-    cached = False
-    if raw_result is not None:
-        cached = True
-        log_usage(provider_name, model_name, "extract_facts", cached=True, seconds=time.perf_counter() - t0)
-    else:
-        raw_result = active_provider.extract_json(prompt=prompt, images=images)
-        usage = getattr(active_provider, "last_usage", None)
-        if not isinstance(raw_result, dict) or not isinstance(raw_result.get("facts"), list):
-            raise ProviderError(
-                status_code=502,
-                message="Provider response JSON did not contain a valid 'facts' list.",
-            )
-        if provider is None:
-            set_cached_response(cache_key, raw_result)
-        log_usage(provider_name, model_name, "extract_facts", cached=False, seconds=time.perf_counter() - t0)
-
-    raw_facts = raw_result.get("facts")
-    if not isinstance(raw_facts, list):
-        raise ProviderError(
-            status_code=502,
-            message="Provider response JSON did not contain a valid 'facts' list.",
-        )
-
     facts = normalize_extracted_facts(
-        raw_facts=raw_facts,
+        raw_facts=res.data["facts"],
         has_images=len(images) > 0,
         has_seller_text=bool(seller_text),
         has_ocr_text=bool(ocr_lines),
     )
+
+    # Ensure merged multi-photo OCR text is captured even if LLM missed visible_text
+    if ocr_lines and has_key(facts, "visible_text") is False and len(images) > 0:
+        merged_ocr = " | ".join(
+            " ".join(lines) for lines in per_image_ocr if lines
+        ).strip()
+        if merged_ocr:
+            facts.append(
+                {
+                    "key": "visible_text",
+                    "value": merged_ocr,
+                    "source": "ocr",
+                    "confidence": 0.95,
+                    "status": "ok",
+                    "alternatives": [],
+                }
+            )
+
     return {
         "facts": facts,
-        "provider": provider_name,
-        "model": model_name,
-        "usage": usage,
-        "cached": cached,
+        "provider": res.provider,
+        "model": res.model,
+        "usage": res.usage_dict,
+        "cached": res.cached,
+        "fallback_used": res.fallback_used,
+        "ocr_checked": ocr_checked,
+        "ocr_lines": ocr_lines,
     }
+
+
+def has_key(facts: List[Dict[str, Any]], key: str) -> bool:
+    return any(f.get("key") == key for f in facts)
 
 
 def extract_facts_from_inputs(
@@ -349,5 +422,5 @@ def extract_facts_from_inputs(
     description: str,
     provider: Optional[TextVisionProvider] = None,
 ) -> List[Dict[str, Any]]:
-    """Run optional OCR + Gemini TextVisionProvider (cached) and normalize facts."""
+    """Run optional OCR + ResilientLLMClient and return normalized facts list."""
     return extract_facts_with_meta(images, description, provider=provider)["facts"]

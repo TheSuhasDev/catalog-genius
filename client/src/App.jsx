@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { createProduct, getJob, getProduct, updateProductFact } from "./api.js";
+import {
+  createProduct,
+  getJob,
+  getProduct,
+  regenerateProductListing,
+  retryListingLanguage,
+  updateProductFact,
+} from "./api.js";
 import ListingUploadForm from "./components/ListingUploadForm.jsx";
 import JobProgress from "./components/JobProgress.jsx";
 import FactsTable from "./components/FactsTable.jsx";
@@ -22,6 +29,7 @@ export default function App() {
   const [jobState, setJobState] = useState({ stage: "queued", progress: 0, error: null });
   const [product, setProduct] = useState(null);
   const [submitError, setSubmitError] = useState("");
+  const [regenerating, setRegenerating] = useState(false);
 
   const imagesRef = useRef(images);
   imagesRef.current = images;
@@ -154,11 +162,41 @@ export default function App() {
     }
   }
 
-  async function handleSaveFact(key, value) {
+  async function handleSaveFact(key, value, autoRegenerate = false) {
     if (!productId) return;
-    await updateProductFact(productId, key, value);
+    await updateProductFact(productId, key, value, "seller");
+    if (autoRegenerate) {
+      setRegenerating(true);
+      try {
+        await regenerateProductListing(productId);
+      } finally {
+        setRegenerating(false);
+      }
+    }
     const refreshed = await getProduct(productId);
     setProduct(refreshed);
+  }
+
+  async function handleRegenerateListing() {
+    if (!productId) return;
+    setRegenerating(true);
+    try {
+      await regenerateProductListing(productId);
+      const refreshed = await getProduct(productId);
+      setProduct(refreshed);
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
+  async function handleRetryLanguage(listingOrProductId, lang) {
+    if (!productId) return;
+    await retryListingLanguage(listingOrProductId || productId, lang);
+    const refreshed = await getProduct(productId);
+    setProduct(refreshed);
+    if ((refreshed.failed_languages || []).length === 0) {
+      setJobState((prev) => ({ ...prev, error: null }));
+    }
   }
 
   function handleStartOver() {
@@ -253,8 +291,17 @@ export default function App() {
 
             {phase === "ready" && product && (
               <div className="results-grid">
-                <FactsTable product={product} onSaveFact={handleSaveFact} />
-                <ListingResults product={product} jobError={jobState.error} />
+                <FactsTable
+                  product={product}
+                  onSaveFact={handleSaveFact}
+                  onRegenerateListing={handleRegenerateListing}
+                  regenerating={regenerating}
+                />
+                <ListingResults
+                  product={product}
+                  jobError={jobState.error}
+                  onRetryLanguage={handleRetryLanguage}
+                />
               </div>
             )}
 
