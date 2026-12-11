@@ -10,41 +10,49 @@
 
 ## 1. What Catalog Genius Is
 
-Catalog Genius combines catalog creation and trust verification in one platform for small sellers, D2C brands, and marketplace trust teams:
+Catalog Genius lets sellers turn raw phone photos and/or a short description into marketplace-ready, verified listings while cryptographically proving which parts are authentic camera pixels versus AI-generated pixels:
 
-1. **Generate:** Extracts structured Product Facts from 0–3 photos and/or a seller description, builds an **anchored packshot** (keeping real product pixels untouched behind an AI-generated background) or a **text-only AI image** (always labelled `AI-generated`), and writes marketplace listings in **English**, **हिन्दी (Hindi)**, and **ಕನ್ನಡ (Kannada)**.
-2. **Audit:** Runs a 3-signal **Fidelity Gate** (`EasyOCR` printed text, `DINOv2-small` shape cosine, `CIEDE2000` colour ΔE) on packshots with automatic retry, and a **Claim Verifier** (deterministic rules + batched LLM check) on the English listing before translation.
-3. **Authenticate:** Scores any image as `likely_real`, `inconclusive`, or `likely_ai` with a calibrated CLIP ViT-B/32 classifier, generates a 6×6 tile heatmap overlay, checks camera EXIF metadata, and publishes a shareable **Trust Card** (`/verify/:publicId`) with an unhideable AI disclosure notice.
-4. **Export & Cost Telemetry:** Exports marketplace-ready UTF-8 BOM **CSV** and **Shopify CSV** files, and tracks LLM token counts, image-generation calls, GPU seconds, and unit economics per job.
+1. **Generate (Photo or Text-Only Mode):**
+   - Extracts structured **Product Facts** (`name`, `variety_type`, `brand`, `category`, `colours`, `material`, `size_weight_quantity`, `pack_type`, `visible_text`, `shape`, `condition`, `features`, `variants`, `specs`) with source tags (`vision`, `ocr`, `seller_text`, `seller`), confidence scores, conflict flags, and one-click ask-back chips (`Unbranded / loose` + missing/conflicted chips).
+   - **Photo mode:** Cuts out the real product via `rembg` (`isnet-general-use`), generates an empty studio background (`studio_white`, `wooden_table`, or `marble_counter`), matches lighting onto the background ONLY, casts a soft shadow, and pastes the untouched product pixels last (`pixel_test` asserts `0` differing interior pixels).
+   - **Text-only mode:** Generates a `1024×1024` illustration from verified facts via `get_image_provider()`, permanently labelled `AI-generated` ("Generated illustration, not a camera photograph"), verified by CLIP ViT-B/32 alignment + OCR check.
+   - Writes factual listings in **English**, **हिन्दी (Hindi)**, and **ಕನ್ನಡ (Kannada)** with code-side lint + Listing Quality Score (`0–100`) and per-language status/retry (`Retry Hindi` / `Retry Kannada`).
+
+2. **Audit (`Fidelity Gate` & `Claim Verifier`):**
+   - **Fidelity Gate (`/ai/fidelity`):** Checks `EasyOCR` text similarity (`>= 0.95`), `DINOv2-small` shape cosine (`>= 0.90`), and `CIEDE2000` colour ΔE (`<= 5.0`), auto-retrying up to **2 times** across alternative styles before flagging (`TEXT_DRIFT`, `SHAPE_DRIFT`, `COLOUR_DRIFT`) with a seller re-run button.
+   - **Claim Verifier (`/ai/listing` & `PATCH /api/listings/:id`):** Splits EN/HI/KN listings into atomic claims, verifies units/banned terms deterministically + with an LLM judge, removes unsupported/contradicted lines, and renders a transparent **Claim check** table.
+   - **Compare with Generic AI (`/api/products/:id/compare-generic`):** Side-by-side comparison showing our anchored packshot vs. an unanchored generic AI generation under the same Fidelity Gate and Authenticity detector.
+
+3. **Authenticate & Sign Trust Cards:**
+   - **Calibrated CLIP ViT-B/32 Authenticity Check (`/ai/authenticity`):** Produces a 0–1 score across three bands (`< 0.35` likely real, `0.35–0.65` inconclusive, `> 0.65` likely AI), a toggleable **6×6 patch heatmap overlay**, EXIF consistency & C2PA header scan, and plain-language reasons (always separating real product pixels from AI background on `Enhanced` images).
+   - **Signed Trust Cards (`/verify/:publicId`):** Every output image receives a **Trust Card** signed via **HMAC-SHA256** (`TRUSTCARD_SECRET`), rendered with QR code, threshold tooltips, PNG download, permanent non-removable AI notice, signature validity badge (`Signature valid`), and public **Report / appeal** submission (`POST /api/verify/:publicId/report`).
+
+4. **Review, Refine, Export & Batch:**
+   - **5-Step Progressive Workspace:** Live step progress checklist, sticky summary card, before/after comparison slider, inline fact & listing editors, **Approve & lock**, **Request change** (`max 3 rounds`, guarding against product pixel alteration in photo mode), **3-style background variant strip**, **Voice input** (Web Speech API + local `faster-whisper tiny` fallback), and non-blocking client photo pre-check.
+   - **Accounts & Data Control:** Optional email login with monthly free-tier quota (`5` listings / `10` checks per month), **My listings** workspace history, and one-click **Delete my data** (`DELETE /api/auth/me`).
+   - **Exports:** Generic CSV, WooCommerce CSV, Shopify Admin CSV, `.zip` full listing pack (`CSVs + JSON + images + Trust Card PNGs`), starter marketplace templates (`Amazon India`, `Flipkart`, `Meesho` with explicit verification disclaimer), **Share on WhatsApp**, and **Batch (≤10 SKUs)** upload & combined CSV export.
 
 ---
 
-## 2. Architecture
+## 2. Architecture & Free-Tier Stack
 
 | Layer | Directory | Tech Stack | Port | Role |
 | --- | --- | --- | --- | --- |
-| **Frontend** | `client/` | React 19, Vite 6, `html-to-image` | `5173` | Create listing upload & results UI, Facts editor, 3-language tabs, Claim check, Trust Cards, Check any image (`/check`), public `/verify/:publicId` route, Cost panel. |
-| **API & Worker** | `api/` | Node.js, Express, Mongoose (MongoDB), BullMQ (`ioredis`), Multer, Cloudinary | `5000` | Accepts product uploads/descriptions, runs async BullMQ pipeline (facts → parallel image/fidelity/authenticity & listing/claims branches → TrustCard + usage telemetry), serves CSV/Shopify exports & `/api/usage`. |
-| **AI Service** | `ai/` | Python FastAPI, PyTorch CUDA (`RTX 3050` / CPU fallback), `rembg`, `EasyOCR`, `DINOv2`, `CLIP ViT-B/32`, `openai`, `google-genai`, Cloudflare Workers AI | `8000` | Stateless inference endpoints (`/ai/extract-facts`, `/ai/packshot`, `/ai/generate-image`, `/ai/listing`, `/ai/fidelity`, `/ai/authenticity`) backed by swappable providers (`ai/providers/`) and disk caching (`ai/cache/`). |
+| **Frontend** | `client/` | React 19, Vite 6, `jszip`, `qrcode`, `html-to-image` | `5173` | 5-step seller workspace, Batch mode, My listings, Check any image (`/check`), public `/verify/:publicId`. |
+| **API & Worker** | `api/` | Node.js, Express, MongoDB (Mongoose), Redis + BullMQ (`ioredis`), Multer, Cloudinary | `5000` | Auth/quota middleware, async queue pipeline, HMAC Trust Card signing, CSV/template/batch exports, `/api/usage` cost & timing dashboard. |
+| **AI Service** | `ai/` | Python FastAPI, PyTorch (`cu130` RTX 3050 / CPU fallback), `rembg`, `EasyOCR`, `DINOv2`, `open-clip`, `faster-whisper` (`tiny`), `google-genai`, `openai`, Cloudflare Workers AI | `8000` | Stateless ML inference (`/ai/*`) routed through `ai/providers/` + `ResilientLLMClient` (retries, backoff+jitter, circuit breaker, Redis + disk cache). |
 
-### Data & Storage
-
-- **MongoDB** stores `products`, `jobs`, `images`, `listings`, and `trustcards`.
-- **Redis + BullMQ** runs background generation asynchronously so HTTP requests stay fast.
-- **Cloudinary** hosts uploaded input photos, generated packshots/images, and authenticity heatmap overlays.
+See [`docs/AUDIT.md`](docs/AUDIT.md), [`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/METRICS.md`](docs/METRICS.md), and [`docs/LICENCES.md`](docs/LICENCES.md) for architecture notes, benchmark numbers, and upstream licence checks.
 
 ---
 
 ## 3. Setup and Running
 
 ### Prerequisites
+- **Node.js** 18+ / 20+ and `npm`
+- **Python 3.10–3.12** (NVIDIA CUDA GPU optional; automatic CPU fallback included)
 
-- **Node.js** (18+ / 20+ recommended) and `npm`
-- **Python 3.10–3.12** (with optional NVIDIA CUDA GPU; CPU fallback supported)
-
-### Environment Variables
-
-Create `.env` files by copying each `.env.example` template and filling in real values locally. **Never commit `.env` files.**
+### Environment Setup (Copy Templates Only — Never Commit `.env`)
 
 ```bash
 cp api/.env.example api/.env
@@ -52,41 +60,25 @@ cp ai/.env.example ai/.env
 cp client/.env.example client/.env
 ```
 
-#### `api/.env` (see [api/.env.example](api/.env.example))
-- `PORT` — Express API port (`5000`)
-- `MONGO_URI` — MongoDB connection string
-- `REDIS_URL` — Redis / Redis Cloud URL (`redis://` or `rediss://`)
-- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` — Cloudinary media upload credentials
-- `AI_SERVICE_URL` — AI service base URL (`http://localhost:8000` locally or ngrok URL for remote GPU)
-- `COST_GPU_PER_HOUR_USD`, `COST_LLM_INPUT_PER_1M_USD`, `COST_LLM_OUTPUT_PER_1M_USD`, `COST_IMAGE_GEN_PER_IMAGE_USD`, `USD_INR`, `LISTING_PRICE_INR` — Unit economics pricing variables (all default to `0`; UI displays `set prices` until configured)
+- **`api/.env.example`:** `PORT`, `MONGO_URI`, `REDIS_URL`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `AI_SERVICE_URL`, `PUBLIC_BASE_URL`, `TRUSTCARD_SECRET`, `AUTH_SECRET`, `QUOTA_LISTINGS_PER_MONTH`, `QUOTA_CHECKS_PER_MONTH`, `FORCE_DRIFT_TEST`, plus shadow/unit pricing vars (`COST_*`, `SHADOW_*`, `USD_INR`, `LISTING_PRICE_INR`).
+- **`ai/.env.example`:** `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MODEL_CHAIN`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `CF_IMAGE_MODEL`, `CF_TEXT_MODEL`, `REDIS_URL`, `TEXT_VISION_PROVIDER`, `LISTING_PROVIDER`, `TRANSLATE_PROVIDER`, `IMAGE_PROVIDER`, `DETECTOR_PROVIDER`, `LLM_MAX_CONCURRENCY`, `LISTING_MOCK`, `EXTRACT_MOCK`.
+- **`client/.env.example`:** `VITE_API_URL` (`http://localhost:5000`).
 
-#### `ai/.env` (see [ai/.env.example](ai/.env.example))
-- `GEMINI_API_KEY`, `GEMINI_MODEL` — Google Gemini API credentials for `/ai/extract-facts` (and fallback)
-- `OPENAI_API_KEY`, `OPENAI_MODEL` — OpenAI credentials (`gpt-5-nano` for `/ai/listing` and claim verification)
-- `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `CF_IMAGE_MODEL` — Cloudflare Workers AI (`@cf/black-forest-labs/flux-1-schnell`)
-- `TEXT_VISION_PROVIDER`, `LISTING_PROVIDER`, `TRANSLATE_PROVIDER` — Text/vision provider routing
-- `IMAGE_PROVIDER`, `DETECTOR_PROVIDER` — Image & detector provider selection
-- `LISTING_MOCK`, `EXTRACT_MOCK` — Set to `1` for offline cached/mock responses (`0` for live calls)
-
-#### `client/.env` (see [client/.env.example](client/.env.example))
-- `VITE_API_URL` — Base URL of the Express API (`http://localhost:5000`)
-
----
-
-### Install and Run the Three Services
+### Run the Three Services
 
 1. **AI Service (`ai/`, port `8000`):**
-   ```bash
+   ```powershell
    cd ai
    python -m venv venv
-   # Windows PowerShell:
    .\venv\Scripts\Activate.ps1
-   # Optional CUDA PyTorch install for NVIDIA GPUs:
+   # Optional CUDA PyTorch (RTX 3050 / Windows):
    # pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
    pip install -r requirements.txt
-   .\venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000
+   # Optional local Whisper fallback (preserves onnxruntime-gpu):
+   # pip install --no-deps faster-whisper ctranslate2 av
+   .\venv\Scripts\python.exe -m uvicorn main:app --app-dir ai --port 8000
    ```
-   *(If `ai/models/authenticity_clf.joblib` does not exist yet, download `TheKernel01/Tiny-GenImage` shard 0 into `datasets/tiny_genimage/` and run `python train_authenticity.py` inside `ai/`.)*
+   *(If `ai/models/authenticity_clf.joblib` is missing, download `TheKernel01/Tiny-GenImage` into `datasets/tiny_genimage/` and run `python ai/train_authenticity.py`.)*
 
 2. **API + BullMQ Worker (`api/`, port `5000`):**
    ```bash
@@ -102,55 +94,33 @@ cp client/.env.example client/.env
    npm run dev
    ```
 
-4. **Seed Demo Products (optional, uses cached/live pipeline):**
-   With `ai/` and `api/` running:
-   ```bash
-   cd api
-   node scripts/seed-demo.js
-   ```
-   This processes up to 3 images from `testset/` (or 3 fallback text-only products if `testset/` is empty), waits for job completion, and prints each `productId`, `jobId`, and Trust Card `publicId`.
+---
+
+## 4. Shopify CSV Dev-Store Import Steps
+
+1. Generate or open any completed product in the Catalog Genius workspace (`http://localhost:5173`).
+2. Go to **5. Export** and click **Shopify CSV** (`GET /api/products/:id/export?target=shopify`).
+3. Log into your Shopify Partner / Development Store Admin → **Products** → **Import**.
+4. Upload the downloaded `catalog-genius-<id>-shopify.csv` file (`UTF-8` with BOM). Leave **"Overwrite products with matching handles"** checked if updating an existing SKU.
+5. Verify preview fields: `Handle`, `Title`, `Body (HTML)` (English description + bullet list followed by `हिन्दी` and `ಕನ್ನಡ` headings), `Vendor`, `Type`, `Tags`, `Image Src` (Cloudinary HTTPS packshot/image URL), `Published: TRUE`, `Status: active`.
+6. Click **Import products** to publish directly into the dev store.
 
 ---
 
-## 4. API Reference
+## 5. 4-Minute Live Demo Script
 
-### Express API (`http://localhost:5000`)
-- `POST /api/products` — Multipart `images` (0–3 files) and/or `description`; queues full pipeline and returns `{ productId, jobId }`.
-- `GET /api/jobs/:id` — Returns job `status`, `stage`, `progress`, `timings`, `failed_languages`, `warnings`, `error`.
-- `GET /api/products/:id` — Returns the product with `facts`, `images`, `listings` (including `claims`), `trustCards`, `omitted_facts`, `failed_languages`, `warnings`, and `timings`.
-- `PATCH /api/products/:id/facts` — Confirms or edits a product fact (`source: "seller_text"`, `status: "ok"`).
-- `GET /api/products/:id/export?target=csv|shopify` — Downloads UTF-8 BOM standard CSV or Shopify import CSV (`404` if no listing).
-- `POST /api/authenticate` — Multipart `image` check forwarded to `/ai/authenticity`.
-- `GET /api/verify/:publicId` — Public, read-only endpoint returning a Trust Card by its 12-character `publicId`.
-- `GET /api/usage` — Returns average job time, LLM call/token counts, image-gen calls, GPU seconds, cost, and gross margin.
-- `GET /health` — Reports API, MongoDB, and Redis health.
-
-### FastAPI AI Service (`http://localhost:8000`)
-- `POST /ai/extract-facts` — Extracts structured Product Facts (`seller_text` + optional `ocr` + `vision`) with conflict and missing detection.
-- `POST /ai/packshot` — Generates clean empty background, composites untouched cutout + shadow, and verifies pixel invariance (`pixel_test`).
-- `POST /ai/generate-image` — Generates a text-only product image (`label: "ai-generated"`) verified with CLIP alignment & optional OCR check.
-- `POST /ai/listing` — Generates verified English listing + **Claim Check** + parallel Hindi/Kannada translations (supports partial HTTP 200 if one translation fails).
-- `POST /ai/fidelity` — Runs `EasyOCR` text similarity, `DINOv2-small` shape cosine similarity, and `CIEDE2000` colour ΔE checks.
-- `POST /ai/authenticity` — Scores image authenticity via calibrated CLIP ViT-B/32, builds a 6×6 tile heatmap overlay, inspects EXIF, and explains in 4 sentences.
-- `GET /health` — Reports configured providers.
+1. **[0:00–0:30] Problem & Login:** Explain how generic AI alters product packaging/logos and invents claims while marketplaces lack provenance proof. Click **Seller sign in** to show free monthly quota tracking (`5` listings / `10` checks) and privacy guarantee.
+2. **[0:30–1:15] Create & Watch Live Progress:** Upload a packaged-goods photo (e.g. `testset/pkg_1_haldi_pouch.png` or `red-apple-isolated-clipping-path-19130134.jpg`). Show non-blocking photo quality metadata (`px`), click **Create**, and watch the 7-stage progress checklist finish end-to-end (`Facts` + `Image` + `Listing/HI/KN` + `Claims` + `Authenticity`).
+3. **[1:15–2:00] Anchoring & Compare with Generic AI:** Open **2. Image**. Drag the **Before / After slider**, highlight `Exact match (0 differing pixels)`, then inspect **Anchored Packshot vs. Generic AI Tool** showing real Fidelity pass vs. generic AI drift (`SHAPE_DRIFT` / `COLOUR_DRIFT` / `TEXT_DRIFT`). Optionally generate/switch the **3 background variants** (`Clean studio`, `Warm wooden table`, `Marble / festive`).
+4. **[2:00–2:45] Facts Ask-Back, 3-Language Copy & Review Loop:** Click **1. Facts** (show `OCR` + `Vision` tags and ask-back chips), then **3. Listing** (switch `English`, `हिन्दी`, `ಕನ್ನಡ`, edit inline, or click **Request change** via text/voice and demo refusing a product-colour edit in photo mode).
+5. **[2:45–3:30] Audit, Signed Trust Card & Check Any Image:** Open **4. Audit** to inspect the 3-band AI-likelihood bar, 6×6 patch heatmap overlay, **Claim check** table, and signed Trust Card. Open `/verify/:publicId` in a new tab showing **Signature valid (HMAC-SHA256)** and **Report / appeal**; briefly check any image in **Check any image** (`< 1s`, EXIF + C2PA).
+6. **[3:30–4:00] Export & Unit Economics:** Open **5. Export**, download the **Listing pack (.zip)** or Shopify/WooCommerce CSV, show **Share on WhatsApp**, and highlight the **Unit economics & usage** panel (`₹0.00` free-tier API cost, shadow production cost, median/p95 job times).
 
 ---
 
-## 5. 8-Step Demo Script
+## 6. Known Limits & Safety Notes
 
-1. **The Problem:** Small sellers in Tier 2/3 India lack affordable studio photography and accurate multilingual copy; generic AI tools warp brand labels/logos and hallucinate specs while marketplaces have no transparent AI provenance check.
-2. **Upload & Live Progress (`http://localhost:5173`):** Upload the apple photo (`red-apple-isolated-clipping-path-19130134.jpg`) or enter a short description (`Surya Spices Haldi Powder, 100 g red pouch`) and click Create; watch BullMQ progress update every 1.5s across `facts` → `branches` → `saving`.
-3. **Anchored Packshot & Fidelity Scores:** View the large `Enhanced` output beside the original photo with the notice `"Background is AI-generated; the product pixels are unchanged"`, plus zero-pixel-drift `pixel_test` and Fidelity Gate metrics (`text_similarity`, `shape_similarity`, `colour_delta_e`; auto-retries once on `wooden_table` if needed).
-4. **3-Language Listing & Claim Check:** Switch across `English`, `हिन्दी`, and `ಕನ್ನಡ` tabs (rendered with Noto Sans Devanagari and Noto Sans Kannada), inspect omitted conflicted facts, and review the **Claim check** table mapping every English claim back to its `fact_key` or flag status.
-5. **Trust Cards & Public Verification Link:** Inspect the permanent Trust Card below the output image (whose AI disclosure notice cannot be hidden), click `/verify/:publicId` to open the standalone read-only card, click **Copy verify link**, and click **Download card as PNG**.
-6. **Check Any Image (`/check`):** Switch to **Check any image**, upload any photo (`apple_packshot` or `apple_drift_ai`), view the verdict badge (`Likely real` / `Inconclusive` / `Likely AI`), toggle the 6×6 tile heatmap overlay, and read the EXIF and plain-language reasons.
-7. **CSV & Shopify CSV Export:** Click **Download CSV** (multi-language tabular export) and **Download Shopify CSV** (Shopify product import format with English body/bullets plus Hindi and Kannada sections).
-8. **Unit Economics & Cost Panel:** Scroll to the **Unit economics & usage** panel displaying average job duration, GPU seconds, LLM calls/tokens, image-gen calls, and configurable per-listing cost & gross margin.
-
----
-
-## 6. Known Limits & Measured Metrics
-
-- **Basic Authenticity Detector Scope:** Trained on a small public subset (`TheKernel01/Tiny-GenImage` validation shard 0: `1,636` train/val/test images + `11` local AI outputs) plus `125` completely held-out `Midjourney` images (`CC BY-NC-SA 4.0`, needs licence verification). Measured test accuracy on seen sources is `84.8%` with `14.3%` false-accusation rate (`> 0.65`) on seen real photos; held-out `Midjourney` accuracy is `85.6%`. Accuracy on other unseen generators is unknown beyond that held-out report, so compressed or edited real photos may fall into `inconclusive` (`0.35–0.65`) or trigger false positives.
-- **Translations Need Native-Speaker Review:** Automated Hindi and Kannada translations enforce target-script and unit checks, but idiomatic phrasing and terminology should be reviewed by native speakers before large-scale production use.
-- **Hardware & Environment Notes:** `Real-ESRGAN` is incompatible with `torchvision>=0.29` (`functional_tensor` removed), so packshot upscaling automatically uses the Lanczos fallback (`upscaler: "lanczos"`). PaddleOCR is optional (`EasyOCR` runs printed-text verification in `fidelity.py`). Redis Cloud free-tier eviction warnings are safe to ignore for MVP queues. See [ai/LICENCES.md](ai/LICENCES.md) for upstream model/dataset licence status (marked *needs verification*).
+- **Security:** Never commit `.env` files (`api/.env`, `ai/.env`, `client/.env`). All sensitive credentials live strictly in local `.env` files excluded by `.gitignore`.
+- **Authenticity Generalization:** Calibrated CLIP detector trained on `TheKernel01/Tiny-GenImage` (`CC BY-NC-SA 4.0`, non-commercial — see [`docs/LICENCES.md`](docs/LICENCES.md)); accuracy on unseen image generators outside `Midjourney` holdout is unverified. Always read detector bands alongside Fidelity Gate and EXIF/C2PA signals.
+- **Regional Translations:** Automated Hindi and Kannada checks enforce script, unit, and term hygiene, but idiomatic retail nuance should be verified by native speakers before large-scale rollout.
+- **Starter Marketplace Templates:** `Amazon India`, `Flipkart`, and `Meesho` CSV exports are starter templates only ("Check against the marketplace's current upload sheet before use").
