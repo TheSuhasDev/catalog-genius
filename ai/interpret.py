@@ -112,7 +112,7 @@ def interpret_change_request(
         res = get_resilient_llm_client().extract_json(
             task="interpret",
             prompt=prompt,
-            preferred_provider="openai",
+            preferred_provider="gemini",
             reasoning_effort="low",
             cache_input={"req": req, "mode": mode, "style": current_style, "facts": facts, "v": PROMPT_VERSION},
         )

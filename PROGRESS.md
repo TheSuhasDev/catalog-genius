@@ -15,3 +15,9 @@
   - Added `client/src/styles/phase3.css` and refined `ResultsWorkspace.jsx`, `ExportPanel.jsx`, `TrustCard.jsx`, and `CheckImagePage.jsx` using dark glass Bento styling from `tokens.css` (zero API, route, or state logic changes).
   - Styled 5-step pill bar, sticky summary tile, fixed-width Facts table, Image Before/After slider & generic comparison, EN/HI/KN tabs with translating/Retry indicators, 3-band Authenticity bar + toggleable heatmap, dark-themed TrustCard + PNG export (`#2a211d`), Claim check table, Exports, Batch, My listings, Check any image, and Verify page.
 
+- **Part A — Gemini Free-Tier Translation Fix & Repo Hygiene**
+  - Gated OpenAI strictly behind `ENABLE_OPENAI=1` (off by default) in `ai/providers/factory.py` and `ai/providers/resilient_llm.py`; updated default LLM providers across `ai/listing.py`, `ai/claims.py`, and `ai/interpret.py` to `gemini` (`GEMINI_MODEL` primary + free Gemini fallback chain `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` / `gemini-flash-lite-latest` / `gemini-flash-latest` + `cloudflare_text` fallback), with `429`/`503` exponential backoff.
+  - Sequential pacing (`800ms` delay) between Hindi and Kannada translations in `ai/listing.py` and minimal sequential change in `api/src/workers/extractFactsWorker.js` (`translateLang("hi")` → `800ms` → `translateLang("kn")`).
+  - Deleted two stale `ai/cache/` entries with `"Crips"` typo (confirmed `ai/cache/` in `.gitignore`), added `hi`/`kn`/`all_3_langs` timing labels in `client/src/components/ListingResults.jsx`, added `ENABLE_OPENAI=0` to `ai/.env.example`, and created `AGENTS.md`.
+
+

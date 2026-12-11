@@ -20,7 +20,10 @@ function formatTimingName(key) {
     facts: "Facts extraction",
     branches: "Parallel branches",
     image_branch: "Image branch",
-    text_branch: "Text branch",
+    text_branch: "Text branch (EN)",
+    hi: "Hindi translation",
+    kn: "Kannada translation",
+    all_3_langs: "All 3 languages",
     saving: "Saving",
     total: "Total",
   };

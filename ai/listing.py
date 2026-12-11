@@ -735,7 +735,7 @@ def retry_single_language_listing(
     b_toks, u_toks, brand_name = _extract_allowed_brand_and_units(usable_facts)
     expected_bullets = len(en_listing.get("bullets") or [])
     en_tags = list(en_listing.get("tags") or [])
-    pref = (os.getenv("TRANSLATE_PROVIDER") or os.getenv("TEXT_VISION_PROVIDER") or "openai").strip().lower()
+    pref = (os.getenv("TRANSLATE_PROVIDER") or os.getenv("TEXT_VISION_PROVIDER") or "gemini").strip().lower()
 
     client = get_resilient_llm_client()
     res = client.extract_json(
@@ -763,8 +763,8 @@ def retry_single_language_listing(
         ),
         reasoning_effort="minimal",
         allow_cache=True,
-        max_attempts=2,
-        max_targets=2,
+        max_attempts=3,
+        max_targets=None,
         deadline_seconds=45.0,
     )
 
@@ -805,8 +805,8 @@ def generate_multilingual_listing(
     thin_facts = rich_count <= 3
     category_bucket = _detect_category_bucket(usable_facts)
 
-    en_pref = (os.getenv("LISTING_PROVIDER") or os.getenv("TEXT_VISION_PROVIDER") or "openai").strip().lower()
-    tr_pref = (os.getenv("TRANSLATE_PROVIDER") or os.getenv("TEXT_VISION_PROVIDER") or "openai").strip().lower()
+    en_pref = (os.getenv("LISTING_PROVIDER") or os.getenv("TEXT_VISION_PROVIDER") or "gemini").strip().lower()
+    tr_pref = (os.getenv("TRANSLATE_PROVIDER") or os.getenv("TEXT_VISION_PROVIDER") or "gemini").strip().lower()
 
     client = get_resilient_llm_client()
     all_calls: List[Dict[str, Any]] = []
@@ -934,8 +934,8 @@ def generate_multilingual_listing(
                 reasoning_effort="minimal",
                 allow_cache=(explicit_tr is None),
                 explicit_provider=explicit_tr,
-                max_attempts=2,
-                max_targets=2,
+                max_attempts=3,
+                max_targets=None,
                 deadline_seconds=45.0,
             )
             hi_listing = comb_res.data["hi"]
@@ -953,8 +953,10 @@ def generate_multilingual_listing(
             usage_report["translate_hi_kn"] = comb_res.usage_dict
             all_calls.append({"task": "translate_hi_kn", **comb_res.usage_dict, "provider": comb_res.provider, "model": comb_res.model, "seconds": comb_res.seconds})
         except ProviderError as comb_exc:
-            logger.warning("Combined hi+kn translation failed (%s); falling back to per-language retries.", comb_exc.message)
-            for lang_code in ("hi", "kn"):
+            logger.warning("Combined hi+kn translation failed (%s); falling back to sequential per-language retries.", comb_exc.message)
+            for idx, lang_code in enumerate(("hi", "kn")):
+                if idx > 0:
+                    time.sleep(0.8)
                 lang_human = "Hindi" if lang_code == "hi" else "Kannada"
                 try:
                     single_res = retry_single_language_listing(en_listing, facts, lang_code)

@@ -182,7 +182,7 @@ def _judge_remaining_with_llm(
         res = client.extract_json(
             task="verify_claims",
             prompt=prompt,
-            preferred_provider="openai",
+            preferred_provider="gemini",
             cache_input=cache_input,
             validator=_validate,
             reasoning_effort="low",
@@ -428,7 +428,7 @@ Rules:
             res = get_resilient_llm_client().extract_json(
                 task="verify_claims_multilingual",
                 prompt=prompt,
-                preferred_provider="openai",
+                preferred_provider="gemini",
                 cache_input={"claims": llm_items, "facts": facts_payload},
                 validator=lambda r: r if isinstance(r, dict) and isinstance(r.get("results"), list) else (_ for _ in ()).throw(ValueError("Missing results list")),
                 reasoning_effort="low",

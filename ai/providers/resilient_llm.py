@@ -22,8 +22,9 @@ load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 logger = logging.getLogger(__name__)
 
 DEFAULT_GEMINI_CHAIN = (
-    "gemini-2.5-flash",
+    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
     "gemini-flash-latest",
 )
 MAX_ATTEMPTS_PER_TARGET = 3
@@ -155,11 +156,15 @@ def _is_transient_error(exc: Exception) -> bool:
     )
 
 
+def _is_openai_enabled() -> bool:
+    return os.getenv("ENABLE_OPENAI", "0").strip() == "1"
+
+
 def _build_target_chain(preferred_provider: str, has_images: bool = False) -> List[Tuple[str, str]]:
-    """Build ordered (provider_name, model_name) chain including Gemini chain, OpenAI, and Cloudflare text."""
+    """Build ordered (provider_name, model_name) chain defaulting to free-tier Gemini + Cloudflare fallback."""
     pref = (preferred_provider or os.getenv("TEXT_VISION_PROVIDER", "gemini")).strip().lower()
     has_gemini = bool(os.getenv("GEMINI_API_KEY", "").strip())
-    has_openai = bool(os.getenv("OPENAI_API_KEY", "").strip())
+    openai_allowed = _is_openai_enabled() and bool(os.getenv("OPENAI_API_KEY", "").strip())
     has_cf = bool(os.getenv("CF_ACCOUNT_ID", "").strip() and os.getenv("CF_API_TOKEN", "").strip())
 
     openai_model = os.getenv("OPENAI_MODEL", "gpt-5-nano").strip() or "gpt-5-nano"
@@ -167,27 +172,21 @@ def _build_target_chain(preferred_provider: str, has_images: bool = False) -> Li
     gemini_targets = [("gemini", m) for m in get_gemini_model_chain()] if has_gemini else []
 
     chain: List[Tuple[str, str]] = []
-    if pref == "openai":
-        if has_openai:
-            chain.append(("openai", openai_model))
-        if has_images:
-            chain.extend(gemini_targets)
+    if pref == "openai" and openai_allowed:
+        chain.append(("openai", openai_model))
+        chain.extend(gemini_targets)
     elif pref == "cloudflare_text":
         if has_cf:
             chain.append(("cloudflare_text", cf_model))
-        if has_openai:
-            chain.append(("openai", openai_model))
+        chain.extend(gemini_targets)
     else:
         chain.extend(gemini_targets)
-        if has_openai:
+        if openai_allowed:
             chain.append(("openai", openai_model))
 
     if has_cf and ("cloudflare_text", cf_model) not in chain:
         # Always include Cloudflare Workers AI text as final free-tier fallback
         chain.append(("cloudflare_text", cf_model))
-
-    if not chain and gemini_targets:
-        chain.extend(gemini_targets)
 
     return chain
 
@@ -241,6 +240,8 @@ class ResilientLLMClient:
             )
 
         pref = (preferred_provider or os.getenv("TEXT_VISION_PROVIDER", "gemini")).strip().lower()
+        if pref == "openai" and not _is_openai_enabled():
+            pref = "gemini"
         targets = _build_target_chain(pref, has_images=bool(images))
         if max_targets is not None and max_targets > 0:
             targets = targets[:max_targets]
@@ -281,7 +282,7 @@ class ResilientLLMClient:
         if not targets:
             raise ProviderError(
                 status_code=500,
-                message="No LLM providers configured (GEMINI_API_KEY, OPENAI_API_KEY, CF_API_TOKEN all missing).",
+                message="No free LLM providers configured (GEMINI_API_KEY or Cloudflare credentials missing).",
             )
 
         errors: List[str] = []
@@ -417,7 +418,7 @@ class ResilientLLMClient:
                     if deadline_mono is not None and time.perf_counter() + 1.0 >= deadline_mono:
                         raise
                     retries += 1
-                    delay = min(4.0, (0.6 * (2 ** attempt)) + random.uniform(0.05, 0.45))
+                    delay = min(8.0, (1.0 * (2 ** attempt)) + random.uniform(0.1, 0.5))
                     logger.warning(
                         "Transient %s error on %s:%s (attempt %d/%d); backing off %.2fs.",
                         prov_exc.status_code,

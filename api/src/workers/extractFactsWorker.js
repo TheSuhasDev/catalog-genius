@@ -505,7 +505,9 @@ async function translateRemainingLanguagesInBackground({
   };
 
   try {
-    await Promise.all([translateLang("hi"), translateLang("kn")]);
+    await translateLang("hi");
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await translateLang("kn");
     const allThreeSeconds = roundSeconds(Date.now() - totalStartMs);
     const prod = await Product.findById(productId).select("translation_status").lean();
     const ts = prod?.translation_status || {};

@@ -15,6 +15,10 @@ from providers.openai_provider import OpenAITextVisionProvider
 load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env")
 
 
+def is_openai_enabled() -> bool:
+    return os.getenv("ENABLE_OPENAI", "0").strip() == "1"
+
+
 def get_text_vision_provider(
     provider_name: Optional[str] = None,
     model_name: Optional[str] = None,
@@ -27,11 +31,16 @@ def get_text_vision_provider(
     if name == "gemini":
         return GeminiTextVisionProvider(model_name=model_name)
     if name == "openai":
+        if not is_openai_enabled():
+            raise ProviderError(
+                status_code=403,
+                message="OpenAI provider is disabled. Set ENABLE_OPENAI=1 to opt in explicitly.",
+            )
         return OpenAITextVisionProvider(model_name=model_name)
     if name == "cloudflare_text":
         return CloudflareTextProvider(model=model_name)
     raise ValueError(
-        f"Unknown text-vision provider '{name}'. Supported providers: gemini, openai, cloudflare_text"
+        f"Unknown text-vision provider '{name}'. Supported providers: gemini, cloudflare_text, openai (requires ENABLE_OPENAI=1)"
     )
 
 
