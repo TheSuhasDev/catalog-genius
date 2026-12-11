@@ -64,7 +64,23 @@ cp client/.env.example client/.env
 - **`ai/.env.example`:** `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MODEL_CHAIN`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `CF_IMAGE_MODEL`, `CF_TEXT_MODEL`, `REDIS_URL`, `TEXT_VISION_PROVIDER`, `LISTING_PROVIDER`, `TRANSLATE_PROVIDER`, `IMAGE_PROVIDER`, `DETECTOR_PROVIDER`, `LLM_MAX_CONCURRENCY`, `LISTING_MOCK`, `EXTRACT_MOCK`.
 - **`client/.env.example`:** `VITE_API_URL` (`http://localhost:5000`).
 
-### Run the Three Services
+### Run All Three Services (Windows One-Click Launcher)
+
+From any directory (double-click or run from terminal):
+
+```cmd
+start-all.bat
+```
+
+`start-all.bat` anchors to the repo root, verifies `ai\.env`, `api\.env`, and `client\.env` exist, checks local vs. cloud Redis/MongoDB (running `docker compose up -d redis` only if a compose file is present), opens three titled windows (`CG - AI service`, `CG - API`, `CG - Client`), waits sequentially for `http://127.0.0.1:8000/health`, `http://127.0.0.1:5000/health`, and `http://localhost:5173/`, opens `http://localhost:5173`, and prints live URLs.
+
+To close all three service windows cleanly (and run `docker compose down` if applicable):
+
+```cmd
+stop-all.bat
+```
+
+### Run the Three Services Manually
 
 1. **AI Service (`ai/`, port `8000`):**
    ```powershell

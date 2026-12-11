@@ -24,5 +24,8 @@
   - Redesigned Results into Hero Summary (Before/After packshot slider + 4 status tiles + 3 compact economics tiles + compact warning banners) and single-tab 5-step workspace (`localStorage` persisted) in `ResultsWorkspace.jsx` + `client/src/styles/partb.css`.
   - Converted Product Facts to a card grid sorting missing/conflicted cards first with source-icon confidence tooltips (`FactsTable.jsx`), Authenticity to a semicircle gauge with `"Product pixels real - background AI-generated"` headline & `"Why this result?"` accordion (`AuthenticityPanel.jsx`), Claims to `"X kept · Y removed"` chips + collapsed `"View claims"` accordion, Listings to Title+Bullets + collapsed `"More details"` + compact 1-line translation retry notice (`ListingPanel.jsx`), Trust Card to compact horizontal layout (`TrustCard.jsx`), moved full Unit Economics & Quota bar to `/cost` (`CostPanel.jsx`, `GlassShell.jsx`, `App.jsx`), and moved upload/page helper sentences behind `Info` tooltips (`ListingUploadForm.jsx`, `ImagePanel.jsx`, `CheckImagePage.jsx`, `ExportPanel.jsx`, `MyListingsPage.jsx`).
 
+- **Windows Launcher Scripts (`start-all.bat` & `stop-all.bat`)**
+  - Added root `start-all.bat` and `stop-all.bat` (plus usage docs in `README.md`), verifying `ai\.env` / `api\.env` / `client\.env`, checking cloud vs local Redis & MongoDB, launching `"CG - AI service"`, `"CG - API"`, and `"CG - Client"` sequentially with `/health` waits, and opening `http://localhost:5173`. Zero changes to `client/`, `api/`, or `ai/`.
+
 
 
