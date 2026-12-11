@@ -2301,3 +2301,21 @@ body {
   flex-direction: column;
   gap: 0.85rem;
 }
+
+.spinner-xs {
+  display: inline-block;
+  width: 0.78rem;
+  height: 0.78rem;
+  margin-left: 0.35rem;
+  border: 2px solid #cbd5e1;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  animation: cg-spin 0.8s linear infinite;
+  vertical-align: middle;
+}
+
+@keyframes cg-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "seededAt": "2026-12-11T08:28:45.056Z",
+  "apiUrl": "http://127.0.0.1:5000",
+  "products": [
+    {
+      "mode": "packaged_printed_text",
+      "label": "Packaged good (Haldi Powder)",
+      "productId": "6b1bb3f0ca3381f07351f9e1",
+      "jobId": "6b1bb3f0ca3381f07351f9e3",
+      "status": "completed",
+      "langs": [
+        "en"
+      ],
+      "translation_status": {
+        "hi": "failed",
+        "kn": "failed"
+      },
+      "trustCardPublicIds": [
+        "1GalluMYEZd0"
+      ],
+      "totalSeconds": 23.496,
+      "error": null
+    },
+    {
+      "mode": "apparel",
+      "label": "Apparel (Deccan Loom Linen Shirt)",
+      "productId": "6b1bb419ca3381f07351fa6f",
+      "jobId": "6b1bb419ca3381f07351fa71",
+      "status": "completed",
+      "langs": [
+        "en",
+        "hi",
+        "kn"
+      ],
+      "translation_status": {
+        "hi": "ok",
+        "kn": "ok"
+      },
+      "trustCardPublicIds": [
+        "SxXqEmtNvnZ3"
+      ],
+      "totalSeconds": 12.278,
+      "error": null
+    },
+    {
+      "mode": "text_only",
+      "label": "Text-only (Brass Diya Oil Lamp)",
+      "productId": "6b1bb42eca3381f07351fad1",
+      "jobId": "6b1bb42eca3381f07351fad3",
+      "status": "completed",
+      "langs": [
+        "en"
+      ],
+      "translation_status": {
+        "hi": "failed",
+        "kn": "failed"
+      },
+      "trustCardPublicIds": [
+        "MnykAccqau-p"
+      ],
+      "totalSeconds": 13.561,
+      "error": null
+    }
+  ]
+}

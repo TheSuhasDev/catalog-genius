@@ -6,7 +6,9 @@
   "main": "src/server.js",
   "scripts": {
     "dev": "nodemon src/server.js",
-    "start": "node src/server.js"
+    "start": "node src/server.js",
+    "seed:demo": "node scripts/seed-demo.js",
+    "demo:check": "node scripts/demo-check.js"
   },
   "dependencies": {
     "bullmq": "^5.34.0",

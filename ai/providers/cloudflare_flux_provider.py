@@ -70,6 +70,7 @@ class CloudflareFluxImageProvider(ImageProvider):
         ) or DEFAULT_CF_IMAGE_MODEL
         self._retry_delay_seconds = retry_delay_seconds
         self._timeout_seconds = timeout_seconds
+        self.last_background_source = "generated"
 
     @property
     def model_name(self) -> str:
@@ -101,6 +102,7 @@ class CloudflareFluxImageProvider(ImageProvider):
             key_raw = f"{self._model}|{target_size[0]}x{target_size[1]}|{clean_prompt}".encode("utf-8")
             cache_file = cache_dir / f"{hashlib.sha256(key_raw).hexdigest()}.png"
             if cache_file.exists():
+                self.last_background_source = "generated"
                 return cache_file.read_bytes()
 
         headers = {
@@ -148,7 +150,7 @@ class CloudflareFluxImageProvider(ImageProvider):
                     except Exception:
                         pass
                     detail = (
-                        f"Cloudflare Workers AI rate limit exceeded (429) on {active_model}: {body_snippet}"
+                        "Image service at its daily limit, try again later"
                         if status == 429
                         else f"Cloudflare Workers AI error (HTTP {status}) on {active_model}."
                     )
@@ -242,40 +244,18 @@ class CloudflareFluxImageProvider(ImageProvider):
         img.save(out, format="PNG")
         return out.getvalue()
 
-    def _fallback_generated_image(self, prompt: str, size: Tuple[int, int]) -> Optional[bytes]:
-        outputs_dir = Path(__file__).resolve().parent.parent / "outputs"
-        p_low = prompt.lower()
-        candidates = []
-        if "apple" in p_low or "fruit" in p_low:
-            candidates.append(outputs_dir / "apple_drift_ai.png")
-        if "haldi" in p_low or "turmeric" in p_low or "spice" in p_low:
-            candidates.append(outputs_dir / "gen_haldi_powder.png")
-        if "kurta" in p_low or "apparel" in p_low or "shirt" in p_low or "cotton" in p_low:
-            candidates.append(outputs_dir / "gen_blue_cotton_kurta.png")
-        if "diya" in p_low or "brass" in p_low or "lamp" in p_low or "handicraft" in p_low:
-            candidates.append(outputs_dir / "gen_brass_diya.png")
-        # Fallback to any pre-generated image in outputs if daily quota hit
-        candidates.extend([
-            outputs_dir / "gen_haldi_powder.png",
-            outputs_dir / "gen_blue_cotton_kurta.png",
-            outputs_dir / "apple_drift_ai.png",
-        ])
-        for cand in candidates:
-            if cand.exists():
-                logger.warning("Using pre-generated FLUX image fallback (%s) due to 429 daily neuron limit.", cand.name)
-                return _resize_if_needed(cand.read_bytes(), size)
-        return None
-
     def generate_background(
         self,
         prompt: str,
         size: Union[Tuple[int, int], str] = (1024, 1024),
     ) -> bytes:
         try:
+            self.last_background_source = "generated"
             return self._run_inference(prompt=prompt, size=size)
         except ProviderError as exc:
             if exc.status_code in (410, 429) or exc.status_code >= 500:
-                logger.warning("Cloudflare background unavailable (%s); using cached FLUX backdrop.", exc.message)
+                logger.warning("Cloudflare background unavailable (%s); using stored FLUX backdrop.", exc.message)
+                self.last_background_source = "stored_fallback"
                 return self._fallback_studio_background(prompt, _parse_size(size))
             raise
 
@@ -287,8 +267,9 @@ class CloudflareFluxImageProvider(ImageProvider):
         try:
             return self._run_inference(prompt=prompt, size=size)
         except ProviderError as exc:
-            if exc.status_code in (410, 429) or exc.status_code >= 500:
-                cached_fb = self._fallback_generated_image(prompt, _parse_size(size))
-                if cached_fb is not None:
-                    return cached_fb
+            if exc.status_code == 429:
+                raise ProviderError(
+                    status_code=429,
+                    message="Image service at its daily limit, try again later",
+                ) from exc
             raise

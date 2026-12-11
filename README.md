@@ -24,7 +24,7 @@ Catalog Genius lets sellers turn raw phone photos and/or a short description int
    - **Compare with Generic AI (`/api/products/:id/compare-generic`):** Side-by-side comparison showing our anchored packshot vs. an unanchored generic AI generation under the same Fidelity Gate and Authenticity detector.
 
 3. **Authenticate & Sign Trust Cards:**
-   - **Calibrated CLIP ViT-B/32 Authenticity Check (`/ai/authenticity`):** Produces a 0–1 score across three bands (`< 0.35` likely real, `0.35–0.65` inconclusive, `> 0.65` likely AI), a toggleable **6×6 patch heatmap overlay**, EXIF consistency & C2PA header scan, and plain-language reasons (always separating real product pixels from AI background on `Enhanced` images).
+   - **Calibrated CLIP ViT-B/32 Authenticity Check (`/ai/authenticity`):** Produces a 0–1 score across three bands (`< 0.35` likely real, `0.35–0.70` inconclusive, `> 0.70` likely AI — calibrated on the validation split to achieve `2.29%` false accusations on real test photos at the trade-off of `15.85%` inconclusive verdicts; `82.01%` test accuracy / `68.00%` held-out `Midjourney` above cutoff), a toggleable **6×6 patch heatmap overlay**, EXIF consistency & C2PA header scan, and plain-language reasons (always separating real product pixels from AI background on `Enhanced` images).
    - **Signed Trust Cards (`/verify/:publicId`):** Every output image receives a **Trust Card** signed via **HMAC-SHA256** (`TRUSTCARD_SECRET`), rendered with QR code, threshold tooltips, PNG download, permanent non-removable AI notice, signature validity badge (`Signature valid`), and public **Report / appeal** submission (`POST /api/verify/:publicId/report`).
 
 4. **Review, Refine, Export & Batch:**
@@ -94,6 +94,13 @@ cp client/.env.example client/.env
    npm run dev
    ```
 
+4. **Demo Verification (from repo root):**
+   ```bash
+   npm run seed:demo
+   npm run demo:check
+   ```
+   `npm run demo:check` verifies all three services (`ai/`, `api/`, `client/`) respond `200` and confirms the 3 seeded demo products load from stored results in under `3s` with zero external model calls.
+
 ---
 
 ## 4. Shopify CSV Dev-Store Import Steps
@@ -121,6 +128,6 @@ cp client/.env.example client/.env
 ## 6. Known Limits & Safety Notes
 
 - **Security:** Never commit `.env` files (`api/.env`, `ai/.env`, `client/.env`). All sensitive credentials live strictly in local `.env` files excluded by `.gitignore`.
-- **Authenticity Generalization:** Calibrated CLIP detector trained on `TheKernel01/Tiny-GenImage` (`CC BY-NC-SA 4.0`, non-commercial — see [`docs/LICENCES.md`](docs/LICENCES.md)); accuracy on unseen image generators outside `Midjourney` holdout is unverified. Always read detector bands alongside Fidelity Gate and EXIF/C2PA signals.
+- **Authenticity Generalization & Non-Commercial Training Data:** Calibrated CLIP detector trained on `TheKernel01/Tiny-GenImage`, which is licensed **CC BY-NC-SA 4.0 (non-commercial research data)** — see [`docs/LICENCES.md`](docs/LICENCES.md); models must be retrained on commercially licensed data before production launch. With the `> 0.70` cutoff calibrated on the validation split, test false accusations on real photos drop from `14.29%` (`> 0.65`) to `2.29%` (`82.01%` test accuracy, `68.00%` held-out `Midjourney` above `0.70`, `15.85%` inconclusive). Always read detector bands alongside Fidelity Gate and EXIF/C2PA signals.
 - **Regional Translations:** Automated Hindi and Kannada checks enforce script, unit, and term hygiene, but idiomatic retail nuance should be verified by native speakers before large-scale rollout.
 - **Starter Marketplace Templates:** `Amazon India`, `Flipkart`, and `Meesho` CSV exports are starter templates only ("Check against the marketplace's current upload sheet before use").

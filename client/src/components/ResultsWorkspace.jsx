@@ -227,6 +227,7 @@ export default function ResultsWorkspace({
               onApprove={onApprove}
               onRefine={onRefine}
               regenerating={regeneratingImage}
+              imageError={!isGenerating && !outputImage ? (jobError || "") : ""}
             />
           )}
 

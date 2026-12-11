@@ -763,10 +763,19 @@ def retry_single_language_listing(
         ),
         reasoning_effort="minimal",
         allow_cache=True,
+        max_attempts=2,
+        max_targets=2,
+        deadline_seconds=45.0,
     )
+
+    hi_arg = res.data if target_lang == "hi" else None
+    kn_arg = res.data if target_lang == "kn" else None
+    lang_claims, claim_usage = verify_multilingual_claims(hi_arg, kn_arg, facts)
 
     return {
         "listing": res.data,
+        "claims": lang_claims,
+        "claim_usage": claim_usage,
         "status": "fallback-model" if res.fallback_used else "ok",
         "provider": res.provider,
         "model": res.model,
@@ -781,6 +790,7 @@ def generate_multilingual_listing(
     provider: Optional[TextVisionProvider] = None,
     listing_provider: Optional[TextVisionProvider] = None,
     translate_provider: Optional[TextVisionProvider] = None,
+    include_translations: bool = True,
 ) -> Dict[str, Any]:
     """Generate English listing, lint & verify claims, and translate HI/KN in 1 call (+ per-lang fallbacks)."""
     if not facts:
@@ -868,8 +878,8 @@ def generate_multilingual_listing(
     kn_listing: Optional[Dict[str, Any]] = None
     language_status: Dict[str, Dict[str, Any]] = {
         "en": {"status": en_status, "model": f"{en_prov}:{en_model}", "error_detail": en_error_detail},
-        "hi": {"status": "failed", "model": "", "error_detail": None},
-        "kn": {"status": "failed", "model": "", "error_detail": None},
+        "hi": {"status": "pending" if not include_translations else "failed", "model": "", "error_detail": None},
+        "kn": {"status": "pending" if not include_translations else "failed", "model": "", "error_detail": None},
     }
     timings: Dict[str, float] = {"en": en_seconds}
     cached_map: Dict[str, bool] = {"en": en_cached}
@@ -877,73 +887,75 @@ def generate_multilingual_listing(
     failed_languages: List[str] = []
     warnings: List[str] = []
 
-    explicit_tr = translate_provider or provider
+    if include_translations:
+        explicit_tr = translate_provider or provider
 
-    def _validate_combined(raw: Any) -> Dict[str, Any]:
-        if not isinstance(raw, dict):
-            raise ValueError("Combined translation response must be a JSON object with 'hi' and 'kn'")
-        if "hi" not in raw or "kn" not in raw:
-            raise ValueError("Combined translation JSON must include both 'hi' and 'kn' objects")
-        return {
-            "hi": _validate_single_listing(
-                raw["hi"],
-                lang="hi",
-                is_english=False,
-                expected_bullet_count=expected_bullets,
-                allowed_brand_tokens=b_toks,
-                allowed_unit_tokens=u_toks,
-                english_tags=en_tags,
-            ),
-            "kn": _validate_single_listing(
-                raw["kn"],
-                lang="kn",
-                is_english=False,
-                expected_bullet_count=expected_bullets,
-                allowed_brand_tokens=b_toks,
-                allowed_unit_tokens=u_toks,
-                english_tags=en_tags,
-            ),
-        }
+    if include_translations:
+        def _validate_combined(raw: Any) -> Dict[str, Any]:
+            if not isinstance(raw, dict):
+                raise ValueError("Combined translation response must be a JSON object with 'hi' and 'kn'")
+            if "hi" not in raw or "kn" not in raw:
+                raise ValueError("Combined translation JSON must include both 'hi' and 'kn' objects")
+            return {
+                "hi": _validate_single_listing(
+                    raw["hi"],
+                    lang="hi",
+                    is_english=False,
+                    expected_bullet_count=expected_bullets,
+                    allowed_brand_tokens=b_toks,
+                    allowed_unit_tokens=u_toks,
+                    english_tags=en_tags,
+                ),
+                "kn": _validate_single_listing(
+                    raw["kn"],
+                    lang="kn",
+                    is_english=False,
+                    expected_bullet_count=expected_bullets,
+                    allowed_brand_tokens=b_toks,
+                    allowed_unit_tokens=u_toks,
+                    english_tags=en_tags,
+                ),
+            }
 
-    try:
-        comb_res = client.extract_json(
-            task="translate_hi_kn",
-            prompt="",
-            prompt_builder=lambda note: _build_combined_translation_prompt(en_listing, brand_name=brand_name, correction_note=note),
-            preferred_provider=tr_pref,
-            cache_input={
-                "prompt_v": PROMPT_VERSION,
-                "en": en_listing,
-                "brand": brand_name,
-                "units": sorted(u_toks),
-                "combined": True,
-            },
-            validator=_validate_combined,
-            reasoning_effort="minimal",
-            allow_cache=(explicit_tr is None),
-            explicit_provider=explicit_tr,
-        )
-        hi_listing = comb_res.data["hi"]
-        kn_listing = comb_res.data["kn"]
-        status_flag = "fallback-model" if comb_res.fallback_used else "ok"
-        label = f"{comb_res.provider}:{comb_res.model}"
-        language_status["hi"] = {"status": status_flag, "model": label, "error_detail": None}
-        language_status["kn"] = {"status": status_flag, "model": label, "error_detail": None}
-        timings["hi"] = comb_res.seconds
-        timings["kn"] = comb_res.seconds
-        cached_map["hi"] = comb_res.cached
-        cached_map["kn"] = comb_res.cached
-        providers_map["hi"] = label
-        providers_map["kn"] = label
-        usage_report["translate_hi_kn"] = comb_res.usage_dict
-        all_calls.append({"task": "translate_hi_kn", **comb_res.usage_dict, "provider": comb_res.provider, "model": comb_res.model, "seconds": comb_res.seconds})
-    except ProviderError as comb_exc:
-        logger.warning("Combined hi+kn translation failed (%s); falling back to per-language retries.", comb_exc.message)
-        for lang_code in ("hi", "kn"):
-            lang_human = "Hindi" if lang_code == "hi" else "Kannada"
-            succeeded = False
-            last_err = comb_exc.message
-            for extra_try in range(2):
+        try:
+            comb_res = client.extract_json(
+                task="translate_hi_kn",
+                prompt="",
+                prompt_builder=lambda note: _build_combined_translation_prompt(en_listing, brand_name=brand_name, correction_note=note),
+                preferred_provider=tr_pref,
+                cache_input={
+                    "prompt_v": PROMPT_VERSION,
+                    "en": en_listing,
+                    "brand": brand_name,
+                    "units": sorted(u_toks),
+                    "combined": True,
+                },
+                validator=_validate_combined,
+                reasoning_effort="minimal",
+                allow_cache=(explicit_tr is None),
+                explicit_provider=explicit_tr,
+                max_attempts=2,
+                max_targets=2,
+                deadline_seconds=45.0,
+            )
+            hi_listing = comb_res.data["hi"]
+            kn_listing = comb_res.data["kn"]
+            status_flag = "fallback-model" if comb_res.fallback_used else "ok"
+            label = f"{comb_res.provider}:{comb_res.model}"
+            language_status["hi"] = {"status": status_flag, "model": label, "error_detail": None}
+            language_status["kn"] = {"status": status_flag, "model": label, "error_detail": None}
+            timings["hi"] = comb_res.seconds
+            timings["kn"] = comb_res.seconds
+            cached_map["hi"] = comb_res.cached
+            cached_map["kn"] = comb_res.cached
+            providers_map["hi"] = label
+            providers_map["kn"] = label
+            usage_report["translate_hi_kn"] = comb_res.usage_dict
+            all_calls.append({"task": "translate_hi_kn", **comb_res.usage_dict, "provider": comb_res.provider, "model": comb_res.model, "seconds": comb_res.seconds})
+        except ProviderError as comb_exc:
+            logger.warning("Combined hi+kn translation failed (%s); falling back to per-language retries.", comb_exc.message)
+            for lang_code in ("hi", "kn"):
+                lang_human = "Hindi" if lang_code == "hi" else "Kannada"
                 try:
                     single_res = retry_single_language_listing(en_listing, facts, lang_code)
                     if lang_code == "hi":
@@ -960,22 +972,19 @@ def generate_multilingual_listing(
                     providers_map[lang_code] = f"{single_res['provider']}:{single_res['model']}"
                     usage_report[lang_code] = single_res["usage"]
                     all_calls.append({"task": f"translate_{lang_code}", **single_res["usage"], "provider": single_res["provider"], "model": single_res["model"], "seconds": single_res["seconds"]})
-                    succeeded = True
-                    break
                 except Exception as exc:
                     last_err = getattr(exc, "message", None) or str(exc)
-            if not succeeded:
-                failed_languages.append(lang_code)
-                language_status[lang_code] = {"status": "failed", "model": "", "error_detail": last_err}
-                warnings.append(f"{lang_human} translation unavailable right now; retry cleanly below.")
+                    failed_languages.append(lang_code)
+                    language_status[lang_code] = {"status": "failed", "model": "", "error_detail": last_err}
+                    warnings.append(f"{lang_human} translation unavailable right now; retry cleanly below.")
 
-    # 4. Multilingual claim verification across Hindi and Kannada
-    if hi_listing or kn_listing:
-        multi_claims, multi_usage = verify_multilingual_claims(hi_listing, kn_listing, facts)
-        claims_table.extend(multi_claims)
-        if multi_usage:
-            usage_report["claims_multilingual"] = multi_usage
-            all_calls.append({"task": "verify_claims_multilingual", **multi_usage})
+        # 4. Multilingual claim verification across Hindi and Kannada
+        if hi_listing or kn_listing:
+            multi_claims, multi_usage = verify_multilingual_claims(hi_listing, kn_listing, facts)
+            claims_table.extend(multi_claims)
+            if multi_usage:
+                usage_report["claims_multilingual"] = multi_usage
+                all_calls.append({"task": "verify_claims_multilingual", **multi_usage})
 
     total_seconds = round(time.perf_counter() - total_start, 3)
     timings["total"] = total_seconds

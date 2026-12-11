@@ -117,7 +117,17 @@ def _is_transient_error(exc: Exception) -> bool:
     msg = str(getattr(exc, "message", exc)).lower()
     if any(
         fatal in msg
-        for fatal in ("no longer available", "not_found", "is not found", "404 not found", "permission denied", "api_key_invalid")
+        for fatal in (
+            "no longer available",
+            "not_found",
+            "is not found",
+            "404 not found",
+            "permission denied",
+            "api_key_invalid",
+            "does not have access to model",
+            "http 403",
+            "error code: 403",
+        )
     ):
         return False
     code = getattr(exc, "status_code", None)
@@ -160,13 +170,13 @@ def _build_target_chain(preferred_provider: str, has_images: bool = False) -> Li
     if pref == "openai":
         if has_openai:
             chain.append(("openai", openai_model))
-        chain.extend(gemini_targets)
+        if has_images:
+            chain.extend(gemini_targets)
     elif pref == "cloudflare_text":
         if has_cf:
             chain.append(("cloudflare_text", cf_model))
         if has_openai:
             chain.append(("openai", openai_model))
-        chain.extend(gemini_targets)
     else:
         chain.extend(gemini_targets)
         if has_openai:
@@ -175,6 +185,9 @@ def _build_target_chain(preferred_provider: str, has_images: bool = False) -> Li
     if has_cf and ("cloudflare_text", cf_model) not in chain:
         # Always include Cloudflare Workers AI text as final free-tier fallback
         chain.append(("cloudflare_text", cf_model))
+
+    if not chain and gemini_targets:
+        chain.extend(gemini_targets)
 
     return chain
 
@@ -200,8 +213,12 @@ class ResilientLLMClient:
         reasoning_effort: str = "low",
         allow_cache: bool = True,
         explicit_provider: Optional[TextVisionProvider] = None,
+        max_attempts: int = MAX_ATTEMPTS_PER_TARGET,
+        max_targets: Optional[int] = None,
+        deadline_seconds: Optional[float] = None,
     ) -> ResilientLLMResult:
         t0 = time.perf_counter()
+        deadline_mono = (t0 + deadline_seconds) if deadline_seconds else None
 
         # When caller passes a custom/mock test provider, execute directly against it
         if explicit_provider is not None:
@@ -219,10 +236,14 @@ class ResilientLLMClient:
                 reasoning_effort=reasoning_effort,
                 fallback_used=False,
                 t0=t0,
+                max_attempts=max_attempts,
+                deadline_mono=deadline_mono,
             )
 
         pref = (preferred_provider or os.getenv("TEXT_VISION_PROVIDER", "gemini")).strip().lower()
         targets = _build_target_chain(pref, has_images=bool(images))
+        if max_targets is not None and max_targets > 0:
+            targets = targets[:max_targets]
 
         # 1. Task-level Redis + disk cache lookup across configured target keys (works even if API key is later removed!)
         cache_payload = cache_input if cache_input is not None else {"prompt": prompt, "task": task}
@@ -267,6 +288,9 @@ class ResilientLLMClient:
         total_retries = 0
 
         for idx, (p_name, m_name) in enumerate(targets):
+            if deadline_mono is not None and time.perf_counter() >= deadline_mono:
+                errors.append("deadline reached")
+                break
             if _is_circuit_open((p_name, m_name)):
                 errors.append(f"{p_name}:{m_name} skipped (circuit open)")
                 continue
@@ -285,6 +309,8 @@ class ResilientLLMClient:
                     reasoning_effort=reasoning_effort,
                     fallback_used=(idx > 0 or p_name != pref),
                     t0=t0,
+                    max_attempts=max_attempts,
+                    deadline_mono=deadline_mono,
                 )
                 total_retries += res.retries
                 res.retries = total_retries
@@ -339,6 +365,8 @@ class ResilientLLMClient:
         reasoning_effort: str,
         fallback_used: bool,
         t0: float,
+        max_attempts: int = MAX_ATTEMPTS_PER_TARGET,
+        deadline_mono: Optional[float] = None,
     ) -> ResilientLLMResult:
         retries = 0
         correction_note = ""
@@ -346,7 +374,9 @@ class ResilientLLMClient:
         total_in = 0
         total_out = 0
 
-        for attempt in range(MAX_ATTEMPTS_PER_TARGET):
+        for attempt in range(max(1, max_attempts)):
+            if deadline_mono is not None and time.perf_counter() >= deadline_mono:
+                raise ProviderError(status_code=504, message=f"Timed out before attempt {attempt + 1}")
             active_prompt = prompt_builder(correction_note) if prompt_builder else prompt
             try:
                 with _LLM_SEMAPHORE:
@@ -376,15 +406,16 @@ class ResilientLLMClient:
             except ValueError as val_exc:
                 last_exc = val_exc
                 correction_note = str(val_exc)
-                if attempt + 1 < MAX_ATTEMPTS_PER_TARGET:
+                if attempt + 1 < max(1, max_attempts):
                     retries += 1
                     logger.warning("Validation failed on %s:%s (%s); retrying with note.", provider_name, model_name, val_exc)
                     continue
                 raise ProviderError(status_code=502, message=f"Validation failed: {val_exc}") from val_exc
             except ProviderError as prov_exc:
                 last_exc = prov_exc
-                # Retry transient 429/5xx/timeout up to MAX_ATTEMPTS_PER_TARGET with exponential backoff + jitter
-                if attempt + 1 < MAX_ATTEMPTS_PER_TARGET and _is_transient_error(prov_exc):
+                if attempt + 1 < max(1, max_attempts) and _is_transient_error(prov_exc):
+                    if deadline_mono is not None and time.perf_counter() + 1.0 >= deadline_mono:
+                        raise
                     retries += 1
                     delay = min(4.0, (0.6 * (2 ** attempt)) + random.uniform(0.05, 0.45))
                     logger.warning(

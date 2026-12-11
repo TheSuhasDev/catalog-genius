@@ -2,8 +2,21 @@ import crypto from "node:crypto";
 import { env } from "../config/env.js";
 import { currentMonthKey, User } from "../models/User.js";
 
+let _ephemeralAuthSecret = null;
+
+function getAuthSecret() {
+  if (env.AUTH_SECRET && String(env.AUTH_SECRET).trim()) {
+    return String(env.AUTH_SECRET).trim();
+  }
+  if (!_ephemeralAuthSecret) {
+    _ephemeralAuthSecret = crypto.randomBytes(32).toString("hex");
+    console.warn("AUTH_SECRET env var not set; using ephemeral runtime auth key.");
+  }
+  return _ephemeralAuthSecret;
+}
+
 function signTokenPayload(payloadB64) {
-  return crypto.createHmac("sha256", env.AUTH_SECRET).update(payloadB64).digest("base64url");
+  return crypto.createHmac("sha256", getAuthSecret()).update(payloadB64).digest("base64url");
 }
 
 export function issueAuthToken(user) {

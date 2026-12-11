@@ -135,10 +135,10 @@ def extract_exif_info(img: Image.Image, raw_bytes: Optional[bytes] = None) -> Di
     }
 
 
-def verdict_from_score(score: float) -> str:
+def verdict_from_score(score: float, likely_ai_threshold: float = 0.65) -> str:
     if score < 0.35:
         return "likely_real"
-    if score <= 0.65:
+    if score <= likely_ai_threshold:
         return "inconclusive"
     return "likely_ai"
 
@@ -220,6 +220,7 @@ def _build_reasons(
     tile_scores: np.ndarray,
     tile_labels: List[str],
     exif_info: Dict[str, Any],
+    likely_ai_threshold: float = 0.65,
 ) -> List[str]:
     verdict_text = verdict.replace("_", " ")
     pct = int(round(score * 100))
@@ -233,17 +234,17 @@ def _build_reasons(
             seen_pos.append(pos)
     pos_text = " and ".join(seen_pos[:2])
     peak_tile = float(tile_scores[int(top_indices[0])])
-    exceed_ai_count = int(np.sum(tile_scores > 0.65))
-    inconclusive_count = int(np.sum((tile_scores >= 0.35) & (tile_scores <= 0.65)))
+    exceed_ai_count = int(np.sum(tile_scores > likely_ai_threshold))
+    inconclusive_count = int(np.sum((tile_scores >= 0.35) & (tile_scores <= likely_ai_threshold)))
 
-    if peak_tile > 0.65:
+    if peak_tile > likely_ai_threshold:
         s2 = (
-            f"Localized patch warning: {exceed_ai_count} tile(s) exceed the 0.65 AI threshold, "
+            f"Localized patch warning: {exceed_ai_count} tile(s) exceed the {likely_ai_threshold:.2f} AI threshold, "
             f"peaking in the {pos_text} region(s) at {peak_tile:.2f}."
         )
     elif peak_tile >= 0.35:
         s2 = (
-            f"Elevated regional signal ({inconclusive_count} tile(s) in 0.35-0.65 inconclusive band), "
+            f"Elevated regional signal ({inconclusive_count} tile(s) in 0.35-{likely_ai_threshold:.2f} inconclusive band), "
             f"highest in the {pos_text} region(s) at {peak_tile:.2f}."
         )
     elif score >= 0.35:
@@ -294,14 +295,22 @@ def check_authenticity(image_bytes: bytes) -> Dict[str, Any]:
         feats = feats / feats.norm(dim=-1, keepdim=True)
         feats_np = feats.float().cpu().numpy()
 
+    likely_ai_threshold = float(clf_bundle.get("likely_ai_threshold", 0.65))
     probs = _predict_probs(clf_bundle, feats_np)
     overall_score = round(float(probs[0]), 4)
     tile_scores = probs[1:]
     score_grid = tile_scores.reshape(6, 6)
 
-    verdict = verdict_from_score(overall_score)
+    verdict = verdict_from_score(overall_score, likely_ai_threshold=likely_ai_threshold)
     heatmap_base64 = _render_heatmap_overlay_b64(rgb_img, score_grid)
-    reasons = _build_reasons(overall_score, verdict, tile_scores, tile_labels, exif_info)
+    reasons = _build_reasons(
+        overall_score,
+        verdict,
+        tile_scores,
+        tile_labels,
+        exif_info,
+        likely_ai_threshold=likely_ai_threshold,
+    )
 
     elapsed = round(time.perf_counter() - t0, 3)
     peak_idx = int(np.argmax(tile_scores))
@@ -311,13 +320,17 @@ def check_authenticity(image_bytes: bytes) -> Dict[str, Any]:
     return {
         "score": overall_score,
         "verdict": verdict,
+        "thresholds": {
+            "likely_real_below": 0.35,
+            "likely_ai_above": likely_ai_threshold,
+        },
         "heatmap_base64": heatmap_base64,
         "reasons": reasons,
         "exif": exif_info,
         "peak_tile": {
             "score": peak_score,
             "region": tile_labels[peak_idx],
-            "exceeds_ai_threshold": peak_score > 0.65,
+            "exceeds_ai_threshold": peak_score > likely_ai_threshold,
         },
         "seconds": elapsed,
     }

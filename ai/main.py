@@ -159,6 +159,7 @@ class PackshotResponse(BaseModel):
     provider: Optional[str] = None
     model: Optional[str] = None
     image_gen_calls: int = 1
+    background_source: Optional[str] = "generated"
 
 
 class GenerateImageRequest(BaseModel):
@@ -198,6 +199,7 @@ class GenerateImageResponse(BaseModel):
 
 class ListingRequest(BaseModel):
     facts: List[Dict[str, Any]] = Field(default_factory=list)
+    include_translations: bool = True
 
 
 class LocalizedListing(BaseModel):
@@ -462,6 +464,7 @@ async def create_packshot(payload: PackshotRequest):
         provider=result.provider_name,
         model=result.model_name,
         image_gen_calls=1,
+        background_source=getattr(result, "background_source", "generated"),
     )
 
 
@@ -490,8 +493,11 @@ async def generate_image_endpoint(payload: GenerateImageRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (ProviderError, NotImplementedError) as exc:
         message = getattr(exc, "message", str(exc))
-        logger.error("Generate-image provider error: %s", message)
-        return JSONResponse(status_code=502, content={"detail": message})
+        code = getattr(exc, "status_code", 502)
+        if code not in (429, 502, 503):
+            code = 502
+        logger.error("Generate-image provider error (status=%s): %s", code, message)
+        return JSONResponse(status_code=code, content={"detail": message})
 
     _append_timing_log(
         {
@@ -540,7 +546,14 @@ async def create_listing(payload: ListingRequest):
         return ListingResponse(**mock_data)
 
     try:
-        result = await run_in_threadpool(generate_multilingual_listing, facts)
+        result = await run_in_threadpool(
+            generate_multilingual_listing,
+            facts,
+            None,
+            None,
+            None,
+            payload.include_translations,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ProviderError as exc:
@@ -714,7 +727,8 @@ async def compare_generic_endpoint(payload: CompareGenericRequest):
         return res
     except (ProviderError, NotImplementedError) as exc:
         msg = getattr(exc, "message", str(exc))
-        return JSONResponse(status_code=502, content={"detail": msg})
+        code = getattr(exc, "status_code", 502)
+        return JSONResponse(status_code=429 if code == 429 else 502, content={"detail": msg})
 
 
 @app.post("/ai/transcribe")

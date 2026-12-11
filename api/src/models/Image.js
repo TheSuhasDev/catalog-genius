@@ -37,6 +37,7 @@ const imageSchema = new mongoose.Schema(
     },
     flagged: { type: Boolean, default: false },
     reason_codes: { type: [String], default: [] },
+    background_source: { type: String, enum: ["generated", "stored_fallback", ""], default: "generated" },
     style: { type: String, default: "studio_white" },
     round: { type: Number, default: 0 },
   },

@@ -162,6 +162,42 @@ export default function App() {
     };
   }, [phase, jobId, productId]);
 
+  useEffect(() => {
+    const pid = product?._id || productId;
+    const ts = product?.translation_status || {};
+    const anyPending = ts.hi === "pending" || ts.kn === "pending";
+    if (phase !== "ready" || !pid || !anyPending) return undefined;
+
+    let cancelled = false;
+    const startedAt = Date.now();
+    let timerId = null;
+
+    async function refreshTranslations() {
+      if (cancelled || Date.now() - startedAt > 65_000) return;
+      try {
+        const updated = await getProduct(pid);
+        if (cancelled || !updated) return;
+        setProduct(updated);
+        const nextTs = updated.translation_status || {};
+        if (nextTs.hi === "pending" || nextTs.kn === "pending") {
+          timerId = window.setTimeout(refreshTranslations, 1500);
+        }
+      } catch {
+        if (!cancelled) {
+          timerId = window.setTimeout(refreshTranslations, 2500);
+        }
+      }
+    }
+
+    timerId = window.setTimeout(refreshTranslations, 1500);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [phase, product?._id, product?.translation_status?.hi, product?.translation_status?.kn, productId]);
+
   async function handleAddImages(newFiles) {
     const items = newFiles.map((file) => ({
       id: `${file.name}-${file.size}-${crypto.randomUUID()}`,

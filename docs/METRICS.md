@@ -69,18 +69,54 @@ Command: `.\ai\venv\Scripts\python.exe -m pytest ai/tests/test_listing_and_claim
 
 ---
 
-## 4. Authenticity Classifier Evaluation (`ai/outputs/authenticity_report.json`)
+## 4. Authenticity Classifier Evaluation & Threshold Calibration (`ai/outputs/authenticity_report.json`)
 
-Trained calibrated `CLIP ViT-B/32 + LogisticRegression + IsotonicRegression` on `TheKernel01/Tiny-GenImage` (validation shard 0 + `11` local AI outputs):
+Trained calibrated `CLIP ViT-B/32 + LogisticRegression + IsotonicRegression` on `TheKernel01/Tiny-GenImage` (validation shard 0 + `11` local AI outputs, with synthetic `testset/` PIL mockups excluded from real training labels):
+- **Dataset Licence Warning:** `TheKernel01/Tiny-GenImage` is licensed **CC BY-NC-SA 4.0 (non-commercial)**. Before commercial deployment, the authenticity classifier must be retrained on commercially licensed data.
 - **Train / Val Calibration / Test / Held-out `Midjourney`:** `1,046` / `262` / `328` / `125`
-- **Seen-source test accuracy (`0.50`):** `84.76%` (`ai_recall_above_0_65 = 83.01%`, `inconclusive_rate = 0.61%`)
-- **False-accusation rate on seen real photos (`> 0.65`):** **`14.29%`**
-- **Held-out generator (`Midjourney`, never seen in training):** **`85.60%`** accuracy at `0.50` (`84.8%` `> 0.65` likely AI, `1.6%` `0.35–0.65` inconclusive, `13.6%` `< 0.35` likely real)
-- **Live check latency (`/api/authenticate` / `/ai/authenticity`):** `0.56s–0.79s` (under `5.0s` target).
+
+### Validation Split Threshold Sweep (`n = 262`, not test split)
+Lowest threshold achieving `<= 5%` false accusations on real photos was chosen: **`> 0.70`** (previous default: `> 0.65`).
+
+| `likely_ai` Threshold (`>`) | Val Real False-Accusation Rate | Val AI Recall | Val Inconclusive (`0.35–thr`) |
+| --- | --- | --- | --- |
+| `0.50` – `0.65` | `10.71%` | `86.89%` | `0.00%` |
+| **`0.70`** *(chosen)* | **`2.14%`** | **`64.75%`** | **`14.89%`** |
+| `0.75` – `0.80` | `2.14%` | `64.75%` | `14.89%` |
+| `0.85` | `1.43%` | `60.66%` | `17.18%` |
+| `0.90` | `0.71%` | `53.28%` | `20.99%` |
+
+### Test Split & Held-Out Generator: Before (`> 0.65`) vs. After (`> 0.70`)
+
+| Metric | Before (`> 0.65` cutoff) | After (`> 0.70` cutoff) |
+| --- | --- | --- |
+| **Seen-source Test False-Accusation Rate (Real photos)** | `14.29%` | **`2.29%`** |
+| **Seen-source Test Accuracy** | `84.76%` *(at 0.50)* | **`82.01%`** *(at >0.70; `84.76%` at 0.50; `89.49%` on decisive predictions)* |
+| **Seen-source Test Inconclusive Share** | `0.61%` *(0.35–0.65)* | **`15.85%`** *(0.35–0.70)* |
+| **Held-out `Midjourney` (`n=125`) Accuracy** | `85.60%` *(at 0.50; `84.8%` >0.65)* | **`68.00%`** *(above >0.70; `85.60%` at 0.50; `18.40%` inconclusive, `13.60%` <0.35)* |
+
+**Trade-off:** Raising `likely_ai` from `0.65` to `0.70` cuts false accusations on real photos by `>6×` (`14.29%` → `2.29%`) by shifting ambiguous samples into `inconclusive` (`0.61%` → `15.85%` on test; `18.40%` on held-out `Midjourney`) instead of risking wrong AI accusations.
+
+### `testset/` & Real Photo Verification (`n = 10` testset mockups + stock apple photo)
+- **`testset/` (all `10` images):** `10 likely_real`, `0 inconclusive`, `0 likely_ai` (`0.24s–0.27s` warm latency; note `testset/` consists of white-backdrop PIL synthetic studio mockups created for benchmark testing rather than camera photos).
+- **`red-apple-isolated-clipping-path-19130134.jpg` (real product photo):** `0.3171` (**`likely_real`**).
+- **Live check latency (`/api/authenticate` / `/ai/authenticity`):** `0.48s–0.79s` (under `5.0s` target).
 
 ---
 
-## 5. Cost & Unit Economics (`GET /api/usage` across 47 total jobs / 45 with call logs)
+## 5. Non-Blocking Translation Speedup (3 Slow Apparel Items)
+
+Moving Hindi and Kannada translations to asynchronous background calls (`45s` per-language cap) allows the job and UI to finish immediately once the packshot + verified English listing are ready:
+
+| Product ID | Before Hardening (`total` / status) | After: Time to First Result (Job Completed) | After: Time to All 3 Languages | Notes |
+| --- | --- | --- | --- | --- |
+| `app_1_kurta` | `128.15s` (`partial`, 120s timeout) | **`28.43s` job (`30.51s` wall, `completed`)** | **`42.35s` job (`44.31s` wall)** | EN + Packshot ready immediately; HI/KN hit OpenAI `403` + Cloudflare non-JSON fallback and surfaced Retry buttons cleanly without blocking job |
+| `app_2_shirt` | `125.33s` (`partial`, 120s timeout) | **`9.88s` job (`11.72s` wall, `completed`)** | **`10.10s` job (`11.81s` wall, all 3 langs ok)** | Cached HI/KN loaded in `0.016s`/`0.018s` |
+| `app_4_jacket` | `125.69s` (`partial`, 120s timeout) | **`9.56s` job (`11.17s` wall, `completed`)** | **`9.78s` job (`11.24s` wall, all 3 langs ok)** | Cached HI/KN loaded in `0.012s`/`0.014s` |
+
+---
+
+## 6. Cost & Unit Economics (`GET /api/usage` across 47 total jobs / 45 with call logs)
 
 - **Avg tokens / job:** `1,100` input / `645` output across `3.71` LLM calls/job
 - **Avg image-gen calls / job:** `1.31`

@@ -1,0 +1,9 @@
+{
+  "name": "catalog-genius",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "seed:demo": "node api/scripts/seed-demo.js",
+    "demo:check": "node api/scripts/demo-check.js"
+  }
+}

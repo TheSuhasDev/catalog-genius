@@ -4,7 +4,7 @@ from typing import Optional
 
 from dotenv import load_dotenv
 
-from providers.base import DetectorProvider, ImageProvider, TextVisionProvider
+from providers.base import DetectorProvider, ImageProvider, ProviderError, TextVisionProvider
 from providers.cloudflare_flux_provider import CloudflareFluxImageProvider
 from providers.cloudflare_text_provider import CloudflareTextProvider
 from providers.default_detector import DefaultDetectorProvider
@@ -49,12 +49,14 @@ def get_translate_provider() -> TextVisionProvider:
 
 def get_image_provider() -> ImageProvider:
     name = os.getenv("IMAGE_PROVIDER", "flux_colab").strip().lower()
+    if name == "disabled":
+        raise ProviderError(status_code=503, message="Image service is disabled")
     if name == "flux_colab":
         return FluxColabImageProvider()
     if name == "cloudflare_flux":
         return CloudflareFluxImageProvider()
     raise ValueError(
-        f"Unknown IMAGE_PROVIDER '{name}'. Supported providers: flux_colab, cloudflare_flux"
+        f"Unknown IMAGE_PROVIDER '{name}'. Supported providers: flux_colab, cloudflare_flux, disabled"
     )
 
 

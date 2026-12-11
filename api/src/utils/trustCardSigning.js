@@ -1,6 +1,19 @@
 import crypto from "node:crypto";
 import { env } from "../config/env.js";
 
+let _ephemeralSigningSecret = null;
+
+function getTrustCardSecret() {
+  if (env.TRUSTCARD_SECRET && String(env.TRUSTCARD_SECRET).trim()) {
+    return String(env.TRUSTCARD_SECRET).trim();
+  }
+  if (!_ephemeralSigningSecret) {
+    _ephemeralSigningSecret = crypto.randomBytes(32).toString("hex");
+    console.warn("TRUSTCARD_SECRET env var not set; using ephemeral runtime signing key.");
+  }
+  return _ephemeralSigningSecret;
+}
+
 function sortDeterministic(value) {
   if (Array.isArray(value)) {
     return value.map(sortDeterministic);
@@ -86,7 +99,7 @@ export function signTrustCardFields(fields, rawImageBytes = null) {
     signedAt,
   });
   const signature = crypto
-    .createHmac("sha256", env.TRUSTCARD_SECRET)
+    .createHmac("sha256", getTrustCardSecret())
     .update(canonical)
     .digest("hex");
 
@@ -111,7 +124,7 @@ export function verifyTrustCardSignature(cardDoc) {
     signedAt: cardDoc.signedAt,
   });
   const expected = crypto
-    .createHmac("sha256", env.TRUSTCARD_SECRET)
+    .createHmac("sha256", getTrustCardSecret())
     .update(canonical)
     .digest("hex");
   try {

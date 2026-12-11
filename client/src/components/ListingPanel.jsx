@@ -60,6 +60,10 @@ export default function ListingPanel({
 
   const omittedFacts = Array.isArray(product.omitted_facts) ? product.omitted_facts : [];
   const failedLanguages = Array.isArray(product.failed_languages) ? product.failed_languages : [];
+  const translationStatus = product?.translation_status || {};
+  const pendingLanguages = ["hi", "kn"].filter(
+    (code) => translationStatus[code] === "pending" && !listingByLang.has(code)
+  );
   const warnings = Array.isArray(product.warnings) ? product.warnings : [];
   const qualityScore = typeof enDoc?.qualityScore === "number" ? enDoc.qualityScore : null;
   const qualityReasons = Array.isArray(enDoc?.qualityReasons) ? enDoc.qualityReasons : [];
@@ -266,6 +270,19 @@ export default function ListingPanel({
         </div>
       )}
 
+      {pendingLanguages.length > 0 && (
+        <div className="partial-banner inline-partial" role="status">
+          <div className="partial-header">
+            <span className="spinner-xs" aria-hidden="true" />
+            <span>
+              {pendingLanguages
+                .map((c) => (c === "hi" ? "Hindi translating..." : "Kannada translating..."))
+                .join("  ")}
+            </span>
+          </div>
+        </div>
+      )}
+
       {(failedLanguages.length > 0 || warnings.length > 0) && (
         <div className="partial-banner inline-partial" role="status">
           <div className="partial-header">
@@ -330,6 +347,9 @@ export default function ListingPanel({
                 />
               )}
               {failed && !available && <span className="tab-dot-fail" title="Failed">!</span>}
+              {!available && !failed && translationStatus[tab.code] === "pending" && (
+                <span className="spinner-xs" title="Translating..." aria-hidden="true" />
+              )}
             </button>
           );
         })}
@@ -464,6 +484,8 @@ export default function ListingPanel({
                 {retryingLang === activeLang ? "Retrying..." : `Retry ${activeTabMeta.label}`}
               </button>
             </div>
+          ) : translationStatus[activeLang] === "pending" ? (
+            `${activeLang === "hi" ? "Hindi" : activeLang === "kn" ? "Kannada" : activeTabMeta.label} translating...`
           ) : (
             `Generating ${activeTabMeta.label} listing...`
           )}

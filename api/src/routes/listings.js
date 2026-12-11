@@ -16,7 +16,7 @@ async function callAiRetry(path, body) {
       "ngrok-skip-browser-warning": "true",
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(90_000),
+    signal: AbortSignal.timeout(45_000),
   });
   const text = await resp.text().catch(() => "");
   let parsed = null;
@@ -80,6 +80,7 @@ router.post("/:id/retry", async (req, res, next) => {
     });
 
     const block = aiRes.listing;
+    const langClaims = Array.isArray(aiRes.claims) ? aiRes.claims : [];
     const updatedDoc = await Listing.findOneAndUpdate(
       { productId, lang },
       {
@@ -92,6 +93,7 @@ router.post("/:id/retry", async (req, res, next) => {
           attributes: block.attributes && typeof block.attributes === "object" ? block.attributes : {},
           tags: Array.isArray(block.tags) ? block.tags : [],
           category: String(block.category || ""),
+          claims: langClaims,
           status: aiRes.status || "ok",
           modelUsed: `${aiRes.provider || ""}:${aiRes.model || ""}`,
           generatedBy: enListing.generatedBy || "llm",
@@ -110,6 +112,10 @@ router.post("/:id/retry", async (req, res, next) => {
         : "partial";
 
     product.failed_languages = remainingFailed;
+    product.translation_status = {
+      ...(product.translation_status || {}),
+      [lang]: "ok",
+    };
     product.warnings = (product.warnings || []).filter(
       (w) => !String(w).toLowerCase().includes(lang === "hi" ? "hindi" : "kannada")
     );
@@ -118,6 +124,7 @@ router.post("/:id/retry", async (req, res, next) => {
 
     return res.json({
       listing: updatedDoc,
+      translation_status: product.translation_status,
       failed_languages: remainingFailed,
       warnings: product.warnings,
       productStatus: nextStatus,

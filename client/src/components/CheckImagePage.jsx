@@ -47,6 +47,7 @@ export default function CheckImagePage() {
   }
 
   const badge = result ? verdictBadgeMeta(result.verdict) : null;
+  const aiCutoffPct = Math.round(Number(result?.thresholds?.likely_ai_above ?? 0.7) * 100);
   const heatmapSrc =
     result?.heatmap_base64 ? `data:image/png;base64,${result.heatmap_base64}` : "";
 
@@ -113,7 +114,7 @@ export default function CheckImagePage() {
               />
               <figcaption>
                 {showHeatmap && heatmapSrc
-                  ? "6×6 tile authenticity heatmap overlay (red = higher AI likelihood)"
+                  ? `6×6 tile authenticity heatmap overlay (red >${aiCutoffPct}% AI likelihood)`
                   : "Original uploaded image"}
               </figcaption>
             </figure>

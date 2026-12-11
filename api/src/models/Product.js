@@ -32,6 +32,10 @@ const productSchema = new mongoose.Schema(
     facts: { type: [factSchema], default: [] },
     omitted_facts: { type: [String], default: [] },
     failed_languages: { type: [String], default: [] },
+    translation_status: {
+      hi: { type: String, enum: ["pending", "ok", "failed", ""], default: "" },
+      kn: { type: String, enum: ["pending", "ok", "failed", ""], default: "" },
+    },
     warnings: { type: [String], default: [] },
     listingOutOfDate: { type: Boolean, default: false },
     insufficientFacts: { type: Boolean, default: false },

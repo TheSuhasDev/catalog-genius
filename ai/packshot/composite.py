@@ -45,6 +45,7 @@ class PackshotResult:
     model_name: str
     scaled_cutout: Image.Image
     position: Tuple[int, int]
+    background_source: str = "generated"
 
 
 def _get_realesrgan_upsampler() -> Tuple[Optional[object], bool]:
@@ -303,6 +304,7 @@ def compose_packshot(
     provider_name = os.getenv("IMAGE_PROVIDER", "cloudflare_flux").strip().lower()
     model_name = getattr(active_provider, "model_name", type(active_provider).__name__)
     bg_bytes = active_provider.generate_background(prompt=prompt, size=(1024, 1024))
+    bg_source = getattr(active_provider, "last_background_source", "generated")
 
     # c. Upscale background to 2048x2048 (Real-ESRGAN with Lanczos fallback)
     bg_upscaled, upscaler_name, upscaler_gpu = upscale_background(bg_bytes, target_size=canvas_size)
@@ -349,4 +351,5 @@ def compose_packshot(
         model_name=model_name,
         scaled_cutout=scaled_cutout,
         position=(paste_x, paste_y),
+        background_source=bg_source,
     )

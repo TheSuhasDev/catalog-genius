@@ -30,6 +30,7 @@ export default function ImagePanel({
   onApprove,
   onRefine,
   regenerating = false,
+  imageError = "",
 }) {
   const [sliderPos, setSliderPos] = useState(50);
   const [selectedStyle, setSelectedStyle] = useState(outputImage?.style || "studio_white");
@@ -49,7 +50,13 @@ export default function ImagePanel({
     return (
       <section className="card">
         <h2>Image studio</h2>
-        <p className="empty-state">Generating product image...</p>
+        {imageError ? (
+          <div className="flagged-banner" role="alert">
+            <strong>Image unavailable:</strong> {imageError}
+          </div>
+        ) : (
+          <p className="empty-state">Generating product image...</p>
+        )}
       </section>
     );
   }
@@ -150,6 +157,12 @@ export default function ImagePanel({
           )}
         </div>
       </div>
+
+      {outputImage.background_source === "stored_fallback" && (
+        <div className="partial-banner inline-partial" role="status">
+          Using a stored background because the image service is at its daily limit
+        </div>
+      )}
 
       {outputImage.flagged && (
         <div className="flagged-banner" role="alert">

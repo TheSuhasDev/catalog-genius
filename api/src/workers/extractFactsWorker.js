@@ -223,6 +223,7 @@ export async function runImageBranch({ productId, imageUrls, facts, category, st
           authenticity,
           flagged: !fidelity?.passed,
           reason_codes: reasonCodes,
+          background_source: packshot.background_source || "generated",
           style: packshot.style || style,
         },
       };
@@ -266,12 +267,16 @@ export async function runImageBranch({ productId, imageUrls, facts, category, st
     };
   } catch (err) {
     await onStep?.("building_packshot", "failed", roundSeconds(Date.now() - t0));
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const cleanErr = rawMsg.toLowerCase().includes("daily limit")
+      ? "Image service at its daily limit, try again later"
+      : `Image branch failed: ${rawMsg}`;
     return {
       ok: false,
       seconds: roundSeconds(Date.now() - t0),
       gpuSeconds: Number(gpuSeconds.toFixed(3)),
       imageGenCalls,
-      error: `Image branch failed: ${err instanceof Error ? err.message : String(err)}`,
+      error: cleanErr,
     };
   }
 }
@@ -279,13 +284,15 @@ export async function runImageBranch({ productId, imageUrls, facts, category, st
 async function runTextBranch({ productId, facts }) {
   const t0 = Date.now();
   try {
-    const listingResp = await callAiEndpoint("/ai/listing", { facts });
+    const listingResp = await callAiEndpoint("/ai/listing", {
+      facts,
+      include_translations: false,
+    });
     if (!listingResp?.en || typeof listingResp.en !== "object") {
       throw new Error("AI /ai/listing missing 'en' listing");
     }
 
     const listingDocs = [];
-    const missingLangs = [];
     const claims = Array.isArray(listingResp?.claims) ? listingResp.claims : [];
     const langStatusMap = listingResp?.language_status || {};
     const generatedBy = listingResp?.generatedBy === "fallback" ? "fallback" : "llm";
@@ -296,45 +303,32 @@ async function runTextBranch({ productId, facts }) {
       ? listingResp.qualityReasons.map(String)
       : [];
 
-    for (const lang of ["en", "hi", "kn"]) {
-      const block = listingResp?.[lang];
-      if (!block || typeof block !== "object") {
-        missingLangs.push(lang);
-        continue;
-      }
-      const ls = langStatusMap[lang] || {};
-      listingDocs.push({
-        productId,
-        lang,
-        title: String(block.title || ""),
-        bullets: Array.isArray(block.bullets) ? block.bullets : [],
-        description: String(block.description || ""),
-        attributes: block.attributes && typeof block.attributes === "object" ? block.attributes : {},
-        tags: Array.isArray(block.tags) ? block.tags : [],
-        category: String(block.category || ""),
-        claims: lang === "en" ? claims : claims.filter((c) => c.lang === lang),
-        status: ls.status || "ok",
-        modelUsed: String(ls.model || listingResp?.providers?.[lang] || ""),
-        generatedBy,
-        promptVersion,
-        qualityScore,
-        qualityReasons,
-        errorDetail: ls.error_detail || null,
-      });
-    }
+    const enBlock = listingResp.en;
+    const enStatus = langStatusMap.en || {};
+    listingDocs.push({
+      productId,
+      lang: "en",
+      title: String(enBlock.title || ""),
+      bullets: Array.isArray(enBlock.bullets) ? enBlock.bullets : [],
+      description: String(enBlock.description || ""),
+      attributes: enBlock.attributes && typeof enBlock.attributes === "object" ? enBlock.attributes : {},
+      tags: Array.isArray(enBlock.tags) ? enBlock.tags : [],
+      category: String(enBlock.category || ""),
+      claims: claims.filter((c) => !c.lang || c.lang === "en"),
+      status: enStatus.status || "ok",
+      modelUsed: String(enStatus.model || listingResp?.providers?.en || ""),
+      generatedBy,
+      promptVersion,
+      qualityScore,
+      qualityReasons,
+      errorDetail: enStatus.error_detail || null,
+    });
 
     const omittedFacts = Array.isArray(listingResp?.omitted_facts)
       ? listingResp.omitted_facts.map((k) => String(k))
       : [];
-    const failedLanguages = Array.from(
-      new Set([
-        ...(Array.isArray(listingResp?.failed_languages) ? listingResp.failed_languages.map(String) : []),
-        ...missingLangs,
-      ])
-    );
-    const warnings = Array.isArray(listingResp?.warnings)
-      ? listingResp.warnings.map((w) => String(w))
-      : [];
+    const failedLanguages = [];
+    const warnings = [];
 
     let llmCalls = 0;
     let inputTokens = 0;
@@ -350,6 +344,9 @@ async function runTextBranch({ productId, facts }) {
     return {
       ok: true,
       seconds: roundSeconds(Date.now() - t0),
+      enBlock,
+      generatedBy,
+      promptVersion,
       llmUsage: {
         llm_calls: Math.max(1, llmCalls),
         input_tokens: inputTokens,
@@ -374,6 +371,168 @@ async function runTextBranch({ productId, facts }) {
       failedLanguages: [],
       warnings: [],
     };
+  }
+}
+
+async function translateRemainingLanguagesInBackground({
+  productId,
+  jobId,
+  enBlock,
+  facts,
+  generatedBy,
+  promptVersion,
+  totalStartMs,
+}) {
+  const translateLang = async (lang) => {
+    const langStart = Date.now();
+    const label = lang === "hi" ? "Hindi" : "Kannada";
+    try {
+      const resp = await fetch(`${env.AI_SERVICE_URL}/ai/listing/retry-language`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "ngrok-skip-browser-warning": "true",
+        },
+        body: JSON.stringify({
+          en_listing: enBlock,
+          facts,
+          lang,
+        }),
+        signal: AbortSignal.timeout(45_000),
+      });
+      const text = await resp.text().catch(() => "");
+      let parsed = null;
+      try {
+        parsed = text ? JSON.parse(text) : null;
+      } catch {
+        parsed = null;
+      }
+      if (!resp.ok || !parsed?.listing) {
+        throw new Error(parsed?.detail || parsed?.error || `${label} translation timed out or failed (${resp.status})`);
+      }
+
+      const block = parsed.listing;
+      const langClaims = Array.isArray(parsed.claims) ? parsed.claims : [];
+      const elapsed = roundSeconds(Date.now() - langStart);
+
+      await Listing.findOneAndUpdate(
+        { productId, lang },
+        {
+          $set: {
+            productId,
+            lang,
+            title: String(block.title || ""),
+            bullets: Array.isArray(block.bullets) ? block.bullets : [],
+            description: String(block.description || ""),
+            attributes: block.attributes && typeof block.attributes === "object" ? block.attributes : {},
+            tags: Array.isArray(block.tags) ? block.tags : [],
+            category: String(block.category || ""),
+            claims: langClaims,
+            status: parsed.status || "ok",
+            modelUsed: `${parsed.provider || ""}:${parsed.model || ""}`,
+            generatedBy: generatedBy || "llm",
+            promptVersion: promptVersion || "v3",
+            errorDetail: null,
+          },
+        },
+        { upsert: true }
+      );
+
+      await Product.updateOne(
+        { _id: productId },
+        {
+          $set: { [`translation_status.${lang}`]: "ok" },
+          $pull: { failed_languages: lang },
+        }
+      );
+
+      const uCounts = extractUsageCounts(parsed.usage);
+      const claimCounts = extractUsageCounts(parsed.claim_usage);
+      const addCalls = uCounts.calls + claimCounts.calls;
+      const addIn = uCounts.inputTokens + claimCounts.inputTokens;
+      const addOut = uCounts.outputTokens + claimCounts.outputTokens;
+      const addShadow =
+        (addIn / 1_000_000) * env.SHADOW_LLM_INPUT_INR_PER_1M +
+        (addOut / 1_000_000) * env.SHADOW_LLM_OUTPUT_INR_PER_1M;
+
+      await Job.updateOne(
+        { _id: jobId },
+        {
+          $set: { [`timings.${lang}`]: elapsed },
+          $inc: {
+            "usage.llm_calls": addCalls,
+            "usage.input_tokens": addIn,
+            "usage.output_tokens": addOut,
+            "usage.shadow_cost_inr": Number(addShadow.toFixed(4)),
+          },
+          $push: {
+            "usage.calls": {
+              task: `translate_${lang}`,
+              provider: parsed.provider || "openai",
+              model: parsed.model || "",
+              cached: Boolean(parsed.cached),
+              calls: uCounts.calls,
+              input_tokens: uCounts.inputTokens,
+              output_tokens: uCounts.outputTokens,
+            },
+          },
+        }
+      ).catch(() => {});
+
+      return { lang, ok: true, elapsed };
+    } catch (err) {
+      const elapsed = roundSeconds(Date.now() - langStart);
+      const msg = err instanceof Error ? err.message : String(err);
+      await Product.updateOne(
+        { _id: productId },
+        {
+          $set: { [`translation_status.${lang}`]: "failed" },
+          $addToSet: {
+            failed_languages: lang,
+            warnings: `${label} translation could not complete (${msg.slice(0, 120)}). Click Retry to try again.`,
+          },
+        }
+      ).catch(() => {});
+      await Job.updateOne(
+        { _id: jobId },
+        {
+          $set: { [`timings.${lang}`]: elapsed },
+          $addToSet: { failed_languages: lang },
+        }
+      ).catch(() => {});
+      return { lang, ok: false, elapsed, error: msg };
+    }
+  };
+
+  try {
+    await Promise.all([translateLang("hi"), translateLang("kn")]);
+    const allThreeSeconds = roundSeconds(Date.now() - totalStartMs);
+    const prod = await Product.findById(productId).select("translation_status").lean();
+    const ts = prod?.translation_status || {};
+    const bothOk = ts.hi === "ok" && ts.kn === "ok";
+    const anyOk = ts.hi === "ok" || ts.kn === "ok";
+    const stepStatus = bothOk ? "done" : anyOk ? "partial" : "failed";
+
+    const jobDoc = await Job.findById(jobId).select("steps").lean();
+    const updatedSteps = Array.isArray(jobDoc?.steps)
+      ? jobDoc.steps.map((s) =>
+          s.key === "translating"
+            ? { ...s, status: stepStatus, seconds: allThreeSeconds }
+            : s
+        )
+      : [];
+
+    await Job.updateOne(
+      { _id: jobId },
+      {
+        $set: {
+          "timings.all_3_langs": allThreeSeconds,
+          ...(updatedSteps.length > 0 ? { steps: updatedSteps } : {}),
+        },
+      }
+    ).catch(() => {});
+  } catch (err) {
+    console.error(`Background translation error for product ${productId}:`, err?.message || err);
   }
 }
 
@@ -496,7 +655,7 @@ export async function processExtractFacts(bullJob) {
 
     async function runTextAndPersist() {
       await setStep("writing_listing", "running", null);
-      await setStep("translating", "running", null);
+      await setStep("translating", "pending", null);
       await setStep("verifying_claims", "running", null);
       const txtRes = await runTextBranch({ productId, facts });
       if (txtRes.ok && txtRes.listingDocs) {
@@ -505,18 +664,22 @@ export async function processExtractFacts(bullJob) {
         textSavedEarly = true;
         await Product.findByIdAndUpdate(productId, {
           omitted_facts: txtRes.omittedFacts,
-          failed_languages: txtRes.failedLanguages || [],
-          warnings: txtRes.warnings || [],
+          failed_languages: [],
+          translation_status: { hi: "pending", kn: "pending" },
+          warnings: [],
           insufficientFacts: Boolean(txtRes.insufficientFacts),
           missingDetailSuggestions: txtRes.missingDetailSuggestions || [],
         });
         await setStep("writing_listing", "done", txtRes.seconds);
-        await setStep("translating", (txtRes.failedLanguages || []).length > 0 ? "partial" : "done", txtRes.seconds);
+        await setStep("translating", "running", null);
         await setStep("verifying_claims", "done", txtRes.seconds, {
           progress: imageSavedEarly ? 90 : 60,
           readyBranches: { facts: true, image: imageSavedEarly, listing: true },
         });
       } else {
+        await Product.findByIdAndUpdate(productId, {
+          translation_status: { hi: "failed", kn: "failed" },
+        }).catch(() => {});
         await setStep("writing_listing", "failed", txtRes.seconds);
         await setStep("translating", "failed", txtRes.seconds);
         await setStep("verifying_claims", "failed", txtRes.seconds);
@@ -647,6 +810,18 @@ export async function processExtractFacts(bullJob) {
       const err = new Error(finalError);
       err._alreadyRecorded = true;
       throw err;
+    }
+
+    if (textResult.ok && textResult.enBlock) {
+      void translateRemainingLanguagesInBackground({
+        productId,
+        jobId,
+        enBlock: textResult.enBlock,
+        facts,
+        generatedBy: textResult.generatedBy,
+        promptVersion: textResult.promptVersion,
+        totalStartMs: totalStart,
+      });
     }
 
     return { status: finalStatus, timings };

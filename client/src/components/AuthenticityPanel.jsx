@@ -21,6 +21,10 @@ export default function AuthenticityPanel({ imageDoc }) {
   const auth = imageDoc.authenticity;
   const rawScore = Math.max(0, Math.min(1, Number(auth.score ?? 0)));
   const pct = Math.round(rawScore * 100);
+  const aiCutoff = Number(auth.thresholds?.likely_ai_above ?? 0.7);
+  const aiCutoffPct = Math.round(aiCutoff * 100);
+  const incFr = Math.max(5, aiCutoffPct - 35);
+  const aiFr = Math.max(5, 100 - aiCutoffPct);
   const vMeta = verdictLabel(auth.verdict);
   const isEnhanced = imageDoc.label === "enhanced";
   const isAiOnly = imageDoc.label === "ai-generated";
@@ -85,10 +89,21 @@ export default function AuthenticityPanel({ imageDoc }) {
           )}
         </div>
 
-        <div className="auth-scale-bar" aria-label={`AI likelihood ${pct}%`}>
+        <div
+          className="auth-scale-bar"
+          style={{ gridTemplateColumns: `35fr ${incFr}fr ${aiFr}fr` }}
+          aria-label={`AI likelihood ${pct}%`}
+        >
           <div className="band band-real" title="0–35%: Likely real">0–35% Real</div>
-          <div className="band band-inconclusive" title="35–65%: Inconclusive">35–65% Inconclusive</div>
-          <div className="band band-ai" title="65–100%: Likely AI">65–100% Likely AI</div>
+          <div
+            className="band band-inconclusive"
+            title={`35–${aiCutoffPct}%: Inconclusive`}
+          >
+            35–{aiCutoffPct}% Inconclusive
+          </div>
+          <div className="band band-ai" title={`${aiCutoffPct}–100%: Likely AI`}>
+            {aiCutoffPct}–100% Likely AI
+          </div>
           <div className="band-marker" style={{ left: `${pct}%` }} title={`${pct}%`} />
         </div>
       </div>
@@ -104,7 +119,7 @@ export default function AuthenticityPanel({ imageDoc }) {
           <div className="heatmap-legend">
             <span className="legend-low">Low AI likelihood</span>
             <span className="legend-mid">Uncertain</span>
-            <span className="legend-high">High AI likelihood (&gt;65%)</span>
+            <span className="legend-high">High AI likelihood (&gt;{aiCutoffPct}%)</span>
           </div>
         </div>
       )}
