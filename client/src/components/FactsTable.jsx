@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AlertTriangle, Check, Edit3, Eye, Info, PenLine, RefreshCw, Type, X } from "lucide-react";
 import { formatFactValue, formatSourceLabel } from "../formatFact.js";
 
 const DEFAULT_CHIPS = [
@@ -9,22 +10,30 @@ const DEFAULT_CHIPS = [
   { key: "shelf_life", label: "Shelf life", placeholder: "e.g. 7 days" },
 ];
 
-function SourceBadge({ source, confidence }) {
-  const normalizedClass = source === "seller" ? "seller_text" : source;
+function SourceIconBadge({ source, confidence }) {
+  const s = String(source || "").toLowerCase();
+  const label = formatSourceLabel(source);
   const pct = typeof confidence === "number" && confidence > 0 ? ` · ${Math.round(confidence * 100)}%` : "";
+  const tip = `${label}${pct}`;
+
+  let Icon = Eye;
+  let cls = "source-vision";
+  if (s === "ocr") {
+    Icon = Type;
+    cls = "source-ocr";
+  } else if (s === "seller" || s === "seller_text") {
+    Icon = PenLine;
+    cls = "source-seller_text";
+  }
+
   return (
-    <span className={`badge badge-source source-${normalizedClass}`} title={pct ? `Confidence ${pct}` : undefined}>
-      {formatSourceLabel(source)}
-      {pct}
+    <span className={`cg-fact-source-pill ${cls}`} title={tip} aria-label={tip}>
+      <Icon size={12} aria-hidden="true" />
     </span>
   );
 }
 
-function StatusBadge({ status }) {
-  return <span className={`badge badge-status status-${status}`}>{status}</span>;
-}
-
-function FactRow({ fact, onSaveFact }) {
+function FactCard({ fact, onSaveFact }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(() => formatFactValue(fact.value));
   const [missingDraft, setMissingDraft] = useState("");
@@ -58,17 +67,40 @@ function FactRow({ fact, onSaveFact }) {
 
   const formattedValue = formatFactValue(fact.value);
   const alternatives = Array.isArray(fact.alternatives) ? fact.alternatives : [];
+  const isAttention = fact.status === "missing" || fact.status === "conflicted";
 
   return (
-    <tr className={`fact-row row-${fact.status}`}>
-      <td className="col-key">{fact.key.replace(/_/g, " ")}</td>
+    <article className={`cg-fact-card state-${fact.status || "ok"}`}>
+      <header className="cg-fact-card-head">
+        <span className="cg-fact-label">{fact.key.replace(/_/g, " ")}</span>
+        <div className="cg-fact-head-right">
+          {isAttention && (
+            <span className={`badge badge-status status-${fact.status}`}>
+              {fact.status}
+            </span>
+          )}
+          <SourceIconBadge source={fact.source} confidence={fact.confidence} />
+          {!editing && (
+            <button
+              type="button"
+              className="cg-fact-edit-btn"
+              onClick={startEdit}
+              disabled={saving}
+              aria-label={`Edit ${fact.key}`}
+              title={`Edit ${fact.key}`}
+            >
+              <Edit3 size={12} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </header>
 
-      <td className="col-value">
+      <div className="cg-fact-body">
         {editing ? (
-          <div className="inline-editor stack-mobile">
+          <div className="cg-fact-inline-form">
             <input
               type="text"
-              className="input input-wide"
+              className="input"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               disabled={saving}
@@ -77,32 +109,34 @@ function FactRow({ fact, onSaveFact }) {
             <div className="inline-actions">
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className="btn btn-primary btn-xs"
                 onClick={() => saveValue(draft)}
                 disabled={saving}
               >
-                {saving ? "Saving..." : "Save"}
+                <Check size={12} aria-hidden="true" />
+                <span>{saving ? "Saving..." : "Save"}</span>
               </button>
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="btn btn-ghost btn-xs"
                 onClick={() => {
                   setEditing(false);
                   setRowError("");
                 }}
                 disabled={saving}
               >
-                Cancel
+                <X size={12} aria-hidden="true" />
+                <span>Cancel</span>
               </button>
             </div>
           </div>
         ) : fact.status === "missing" ? (
-          <div className="missing-editor">
-            <div className="inline-editor">
+          <div className="cg-fact-inline-form">
+            <div className="cg-fact-input-row">
               <input
                 type="text"
-                className="input input-wide"
-                placeholder={`Enter ${fact.key.replace(/_/g, " ")}...`}
+                className="input"
+                placeholder={`Add ${fact.key.replace(/_/g, " ")}...`}
                 value={missingDraft}
                 onChange={(e) => setMissingDraft(e.target.value)}
                 disabled={saving}
@@ -110,11 +144,11 @@ function FactRow({ fact, onSaveFact }) {
               />
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className="btn btn-primary btn-xs"
                 onClick={() => saveValue(missingDraft)}
                 disabled={saving || !missingDraft.trim()}
               >
-                {saving ? "Saving..." : "Save"}
+                {saving ? "..." : "Save"}
               </button>
             </div>
             {fact.key === "brand" && (
@@ -129,10 +163,10 @@ function FactRow({ fact, onSaveFact }) {
             )}
           </div>
         ) : fact.status === "conflicted" ? (
-          <div className="conflict-box">
+          <div className="cg-conflict-stack">
             <div className="conflict-option">
               <span className="value-text">{formattedValue || "—"}</span>
-              <SourceBadge source={fact.source} confidence={fact.confidence} />
+              <SourceIconBadge source={fact.source} confidence={fact.confidence} />
               <button
                 type="button"
                 className="btn btn-secondary btn-xs"
@@ -148,7 +182,7 @@ function FactRow({ fact, onSaveFact }) {
               return (
                 <div className="conflict-option conflict-alt" key={`${fact.key}-alt-${idx}`}>
                   <span className="value-text">{formatFactValue(altVal)}</span>
-                  {altSrc && <SourceBadge source={altSrc} />}
+                  {altSrc && <SourceIconBadge source={altSrc} />}
                   <button
                     type="button"
                     className="btn btn-secondary btn-xs"
@@ -162,9 +196,9 @@ function FactRow({ fact, onSaveFact }) {
             })}
           </div>
         ) : (
-          <span className="value-text" title={formattedValue}>
+          <div className="cg-fact-value" title={formattedValue}>
             {formattedValue || "—"}
-          </span>
+          </div>
         )}
 
         {rowError && (
@@ -172,29 +206,8 @@ function FactRow({ fact, onSaveFact }) {
             {rowError}
           </div>
         )}
-      </td>
-
-      <td className="col-source">
-        <SourceBadge source={fact.source} confidence={fact.confidence} />
-      </td>
-
-      <td className="col-status">
-        <StatusBadge status={fact.status} />
-      </td>
-
-      <td className="col-actions">
-        {!editing && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={startEdit}
-            disabled={saving}
-          >
-            Edit
-          </button>
-        )}
-      </td>
-    </tr>
+      </div>
+    </article>
   );
 }
 
@@ -204,19 +217,18 @@ export default function FactsTable({
   onRegenerateListing,
   regenerating = false,
 }) {
-  const facts = product?.facts || [];
+  const facts = Array.isArray(product?.facts) ? product.facts : [];
+
+  // Put missing or conflicted facts first
+  const sortedFacts = [...facts].sort((a, b) => {
+    const aAtt = a.status === "missing" || a.status === "conflicted" ? 0 : 1;
+    const bAtt = b.status === "missing" || b.status === "conflicted" ? 0 : 1;
+    return aAtt - bAtt;
+  });
+
   const presentKeys = new Set(
     facts.filter((f) => f.status !== "missing" && f.value).map((f) => f.key)
   );
-  const askBackFacts = facts
-    .filter((f) => f.status === "missing" || f.status === "conflicted")
-    .map((f) => ({
-      key: f.key,
-      label: `${f.key.replace(/_/g, " ")} (${f.status})`,
-      placeholder: `Enter ${f.key.replace(/_/g, " ")}...`,
-      isConflict: f.status === "conflicted",
-    }));
-
   const rawSuggestions = (
     Array.isArray(product?.missingDetailSuggestions) && product.missingDetailSuggestions.length > 0
       ? product.missingDetailSuggestions
@@ -224,7 +236,7 @@ export default function FactsTable({
   ).filter((c) => !presentKeys.has(c.key));
 
   const seenChipKeys = new Set();
-  const suggestions = [...askBackFacts, ...rawSuggestions].filter((c) => {
+  const suggestions = rawSuggestions.filter((c) => {
     if (seenChipKeys.has(c.key)) return false;
     seenChipKeys.add(c.key);
     return true;
@@ -248,13 +260,17 @@ export default function FactsTable({
   }
 
   return (
-    <section className="card facts-card">
+    <section className="card cg-facts-panel">
       <div className="facts-header">
-        <div>
+        <div className="cg-head-with-icon">
           <h2>Product Facts</h2>
-          <p className="facts-sub">
-            Review extracted facts, resolve conflicts, or add missing details.
-          </p>
+          <span
+            className="cg-info-tip"
+            title="Verified facts extracted from vision, OCR, and your description. Eye = vision, T = OCR, Pen = seller. Hover icons for confidence %."
+            aria-label="Product Facts help"
+          >
+            <Info size={14} aria-hidden="true" />
+          </span>
         </div>
         {product?.inputImages?.length > 0 && (
           <div className="saved-thumbs">
@@ -267,47 +283,35 @@ export default function FactsTable({
 
       {product?.listingOutOfDate && (
         <div className="outdated-banner" role="status">
-          <span>Facts updated — listing is out of date.</span>
+          <span>
+            <AlertTriangle size={14} aria-hidden="true" /> Facts updated — listing needs refresh
+          </span>
           <button
             type="button"
-            className="btn btn-primary btn-sm"
+            className="btn btn-primary btn-xs"
             onClick={onRegenerateListing}
             disabled={regenerating}
           >
-            {regenerating ? "Regenerating..." : "Regenerate listing"}
+            <RefreshCw size={12} aria-hidden="true" />
+            <span>{regenerating ? "Regenerating..." : "Regenerate listing"}</span>
           </button>
         </div>
       )}
 
-      {facts.length === 0 ? (
+      {sortedFacts.length === 0 ? (
         <p className="empty-state">No facts were returned for this product.</p>
       ) : (
-        <div className="table-wrap">
-          <table className="facts-table facts-table-fixed">
-            <thead>
-              <tr>
-                <th className="col-key">Key</th>
-                <th className="col-value">Value</th>
-                <th className="col-source">Source</th>
-                <th className="col-status">Status</th>
-                <th className="col-actions" aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {facts.map((fact) => (
-                <FactRow key={fact.key} fact={fact} onSaveFact={onSaveFact} />
-              ))}
-            </tbody>
-          </table>
+        <div className="cg-facts-grid">
+          {sortedFacts.map((fact) => (
+            <FactCard key={fact.key} fact={fact} onSaveFact={onSaveFact} />
+          ))}
         </div>
       )}
 
       {(product?.insufficientFacts || suggestions.length > 0) && (
         <div className="detail-chips-box">
-          <div className="detail-chips-label">
-            Ask-back &amp; missing details (click to fill and update listing):
-          </div>
           <div className="detail-chips-row">
+            <span className="cg-chips-kicker">Add detail:</span>
             {suggestions.map((chip) => (
               <button
                 key={chip.key}
@@ -338,7 +342,7 @@ export default function FactsTable({
                 className="btn btn-primary btn-sm"
                 disabled={chipSaving || !chipVal.trim()}
               >
-                {chipSaving ? "Adding..." : "Save & update listing"}
+                {chipSaving ? "Adding..." : "Save & update"}
               </button>
               <button
                 type="button"

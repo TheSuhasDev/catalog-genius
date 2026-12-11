@@ -1,9 +1,46 @@
 import { useState } from "react";
+import { ChevronDown, Eye, Info } from "lucide-react";
 
 function verdictLabel(verdict) {
-  if (verdict === "likely_real") return { text: "Likely real", cls: "verdict-real" };
-  if (verdict === "likely_ai") return { text: "Likely AI", cls: "verdict-ai" };
-  return { text: "Inconclusive", cls: "verdict-inconclusive" };
+  if (verdict === "likely_real") return { text: "Likely real", cls: "verdict-real", tone: "var(--cg-teal)" };
+  if (verdict === "likely_ai") return { text: "Likely AI", cls: "verdict-ai", tone: "var(--cg-coral)" };
+  return { text: "Inconclusive", cls: "verdict-inconclusive", tone: "var(--cg-ochre)" };
+}
+
+export function SemicircleGauge({ pct, color, label, sublabel, compact = false }) {
+  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+  const radius = 56;
+  const arcLen = Math.PI * radius;
+  const dashOffset = arcLen * (1 - clamped / 100);
+
+  return (
+    <div className={`cg-gauge-wrap ${compact ? "is-compact" : ""}`}>
+      <div className="cg-gauge-stage">
+        <svg viewBox="0 0 140 82" className="cg-gauge-svg" aria-hidden="true">
+          <path
+            d="M 14 70 A 56 56 0 0 1 126 70"
+            fill="none"
+            stroke="var(--cg-track)"
+            strokeWidth="12"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 14 70 A 56 56 0 0 1 126 70"
+            fill="none"
+            stroke={color}
+            strokeWidth="12"
+            strokeLinecap="round"
+            strokeDasharray={arcLen}
+            strokeDashoffset={dashOffset}
+          />
+        </svg>
+        <div className="cg-gauge-center">
+          <strong style={{ color }}>{label}</strong>
+        </div>
+      </div>
+      {sublabel && <span className="cg-gauge-sub">{sublabel}</span>}
+    </div>
+  );
 }
 
 export default function AuthenticityPanel({ imageDoc }) {
@@ -28,16 +65,35 @@ export default function AuthenticityPanel({ imageDoc }) {
   const vMeta = verdictLabel(auth.verdict);
   const isEnhanced = imageDoc.label === "enhanced";
   const isAiOnly = imageDoc.label === "ai-generated";
-  const heatmapSrc = auth.heatmapUrl || (auth.heatmap_base64 ? `data:image/png;base64,${auth.heatmap_base64}` : "");
+  const heatmapSrc =
+    auth.heatmapUrl || (auth.heatmap_base64 ? `data:image/png;base64,${auth.heatmap_base64}` : "");
 
   return (
     <section className="card auth-panel-card">
       <div className="card-head">
-        <div>
-          <h2>Authenticity check</h2>
-          <p className="muted-line">
-            CLIP ViT-B/32 calibrated detector with 6×6 patch heatmap and EXIF check
-          </p>
+        <div className="cg-head-with-icon">
+          <div>
+            <div className="cg-head-with-icon">
+              <h2>{isEnhanced ? "Product pixels real - background AI-generated" : "Authenticity check"}</h2>
+              <span
+                className="cg-info-tip"
+                title="Calibrated CLIP ViT-B/32 detector with 6×6 patch heatmap and EXIF/C2PA checks. Detectors are imperfect and should be read with Fidelity signals."
+                aria-label="Authenticity check details"
+              >
+                <Info size={14} aria-hidden="true" />
+              </span>
+            </div>
+            {isEnhanced && (
+              <p className="muted-line">
+                Whole-image detector score: {pct}% AI-likelihood ({vMeta.text.toLowerCase()})
+              </p>
+            )}
+            {isAiOnly && (
+              <p className="muted-line">
+                Generated illustration (not a camera photograph) · Always labelled AI-generated
+              </p>
+            )}
+          </div>
         </div>
         {heatmapSrc && (
           <button
@@ -45,66 +101,39 @@ export default function AuthenticityPanel({ imageDoc }) {
             className="btn btn-secondary btn-sm"
             onClick={() => setShowHeatmap((prev) => !prev)}
           >
-            {showHeatmap ? "Hide heatmap overlay" : "Show heatmap overlay"}
+            <Eye size={14} aria-hidden="true" />
+            <span>{showHeatmap ? "Hide heatmap overlay" : "Show heatmap overlay"}</span>
           </button>
         )}
       </div>
 
-      {isEnhanced && (
-        <div className="enhanced-provenance-box">
-          <div>
-            <span className="prov-dot prov-real" />
-            <strong>Product pixels:</strong> unchanged from your uploaded photo
-          </div>
-          <div>
-            <span className="prov-dot prov-bg" />
-            <strong>Background:</strong> AI-generated scene
-          </div>
-          <div>
-            <span className="prov-dot prov-check" />
-            <strong>Whole-image check:</strong> {vMeta.text.toLowerCase()} ({pct}% AI-likelihood)
-          </div>
-        </div>
-      )}
+      <div className="cg-auth-visual-row">
+        <SemicircleGauge
+          pct={pct}
+          color={vMeta.tone}
+          label={vMeta.text}
+          sublabel={`${pct}% AI score`}
+        />
 
-      {isAiOnly && (
-        <div className="enhanced-provenance-box">
-          <div>
-            <span className="prov-dot prov-ai" />
-            <strong>Generated illustration:</strong> Not a camera photograph — always labelled AI-generated
-          </div>
-        </div>
-      )}
-
-      <div className="auth-bar-block">
-        <div className="auth-bar-header">
-          <span>
-            AI-likelihood <strong>{pct}%</strong>
-          </span>
-          {!isEnhanced && (
+        <div className="cg-auth-band-compact">
+          <div className="cg-auth-band-meta">
+            <span>Detector scale ({pct}%)</span>
             <span className={`badge verdict-badge ${vMeta.cls}`}>{vMeta.text}</span>
-          )}
-          {isEnhanced && (
-            <span className="badge badge-category">Whole-image: {vMeta.text}</span>
-          )}
-        </div>
-
-        <div
-          className="auth-scale-bar"
-          style={{ gridTemplateColumns: `35fr ${incFr}fr ${aiFr}fr` }}
-          aria-label={`AI likelihood ${pct}%`}
-        >
-          <div className="band band-real" title="0–35%: Likely real">0–35% Real</div>
+          </div>
           <div
-            className="band band-inconclusive"
-            title={`35–${aiCutoffPct}%: Inconclusive`}
+            className="auth-scale-bar cg-scale-sm"
+            style={{ gridTemplateColumns: `35fr ${incFr}fr ${aiFr}fr` }}
+            aria-label={`AI likelihood ${pct}%`}
           >
-            35–{aiCutoffPct}% Inconclusive
+            <div className="band band-real" title="0–35%: Likely real">0–35%</div>
+            <div className="band band-inconclusive" title={`35–${aiCutoffPct}%: Inconclusive`}>
+              35–{aiCutoffPct}%
+            </div>
+            <div className="band band-ai" title={`${aiCutoffPct}–100%: Likely AI`}>
+              &gt;{aiCutoffPct}% AI
+            </div>
+            <div className="band-marker" style={{ left: `${pct}%` }} title={`${pct}%`} />
           </div>
-          <div className="band band-ai" title={`${aiCutoffPct}–100%: Likely AI`}>
-            {aiCutoffPct}–100% Likely AI
-          </div>
-          <div className="band-marker" style={{ left: `${pct}%` }} title={`${pct}%`} />
         </div>
       </div>
 
@@ -119,28 +148,36 @@ export default function AuthenticityPanel({ imageDoc }) {
           <div className="heatmap-legend">
             <span className="legend-low">Low AI likelihood</span>
             <span className="legend-mid">Uncertain</span>
-            <span className="legend-high">High AI likelihood (&gt;{aiCutoffPct}%)</span>
+            <span className="legend-high">High AI (&gt;{aiCutoffPct}%)</span>
           </div>
         </div>
       )}
 
-      {Array.isArray(auth.reasons) && auth.reasons.length > 0 && (
-        <ul className="auth-reasons-list">
-          {auth.reasons.map((r, idx) => (
-            <li key={idx}>{r}</li>
-          ))}
-        </ul>
-      )}
+      <details className="cg-accordion">
+        <summary className="cg-accordion-trigger">
+          <span>Why this result?</span>
+          <ChevronDown size={15} aria-hidden="true" />
+        </summary>
+        <div className="cg-accordion-body">
+          {Array.isArray(auth.reasons) && auth.reasons.length > 0 && (
+            <ul className="auth-reasons-list">
+              {auth.reasons.map((r, idx) => (
+                <li key={idx}>{r}</li>
+              ))}
+            </ul>
+          )}
 
-      {auth.exif && (
-        <div className="exif-box">
-          <h4>EXIF &amp; C2PA signals</h4>
-          <p className="muted-line">
-            {auth.exif.consistency_note || "No camera EXIF or software metadata found."} · C2PA:{" "}
-            <strong>{auth.exif.c2pa_present ? "Detected" : "Not present"}</strong>
-          </p>
+          {auth.exif && (
+            <div className="exif-box">
+              <h4>EXIF &amp; C2PA provenance</h4>
+              <p className="muted-line">
+                {auth.exif.consistency_note || "No camera EXIF or software metadata found."} · C2PA:{" "}
+                <strong>{auth.exif.c2pa_present ? "Detected" : "Not present"}</strong>
+              </p>
+            </div>
+          )}
         </div>
-      )}
+      </details>
     </section>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import JSZip from "jszip";
 import { toPng } from "html-to-image";
-import { Archive, FileSpreadsheet, Share2 } from "lucide-react";
+import { Archive, FileSpreadsheet, Info, Share2 } from "lucide-react";
 import { getExportTemplates, getExportUrl } from "../api.js";
 
 export default function ExportPanel({ product, trustCardRefs }) {
@@ -123,11 +123,15 @@ export default function ExportPanel({ product, trustCardRefs }) {
   return (
     <section className="card">
       <div className="card-head">
-        <div>
+        <div className="cg-head-with-icon">
           <h2>Export marketplace files</h2>
-          <p className="muted-line">
-            UTF-8 BOM spreadsheets and complete listing pack (.zip with images, CSVs &amp; Trust Card PNGs)
-          </p>
+          <span
+            className="cg-info-tip"
+            title="Downloads UTF-8 BOM spreadsheets and complete ZIP packs (images, CSVs, listing JSON & Trust Card PNGs)."
+            aria-label="Export details"
+          >
+            <Info size={14} aria-hidden="true" />
+          </span>
         </div>
       </div>
 

@@ -80,6 +80,7 @@ export default function App() {
   const isCheckRoute = pathname === "/check";
   const isMyListingsRoute = pathname === "/my-listings";
   const isBatchRoute = pathname === "/batch";
+  const isCostRoute = pathname === "/cost";
 
   useEffect(() => {
     return () => {
@@ -423,15 +424,19 @@ export default function App() {
     ? "My listings"
     : isBatchRoute
     ? "Batch upload"
+    : isCostRoute
+    ? "Cost & quota"
     : "Create listing";
 
   const pageSubtitle = isCheckRoute
-    ? "Inspect any product image for AI generation probability, region heatmap, and EXIF signals."
+    ? "Inspect any product image (JPG/PNG/WebP, max 8 MB) for AI likelihood, patch heatmap, and EXIF/C2PA."
     : isMyListingsRoute
-    ? "Reopen generated products, review audit scores, and download updated packs."
+    ? "Reopen saved products, check audit badges, and open Trust Cards."
     : isBatchRoute
-    ? "Queue up to 10 SKU descriptions through BullMQ and export one combined CSV."
-    : "Upload product photos or a description to extract structured catalog facts and verified listings.";
+    ? "Queue 1 to 10 SKU descriptions through BullMQ and export one combined CSV."
+    : isCostRoute
+    ? "Real pipeline latency, token usage, shadow unit cost, and monthly free-tier quota."
+    : "Drop 1–3 photos or enter a description to create a verified catalog listing.";
 
   return (
     <GlassShell
@@ -441,7 +446,7 @@ export default function App() {
       subtitle={pageSubtitle}
       searchQuery={listingsSearch}
       onSearchChange={setListingsSearch}
-      showStartOver={!isCheckRoute && !isMyListingsRoute && !isBatchRoute && canReset}
+      showStartOver={!isCheckRoute && !isMyListingsRoute && !isBatchRoute && !isCostRoute && canReset}
       onStartOver={handleStartOver}
       user={user}
       onLogin={handleLogin}
@@ -458,20 +463,24 @@ export default function App() {
           searchQuery={listingsSearch}
           onOpenProduct={handleOpenSavedProduct}
         />
+      ) : isCostRoute ? (
+        <CostPanel refreshKey={phase === "ready" ? productId || 1 : 0} user={user} />
       ) : (
         <>
-          <ListingUploadForm
-            images={images}
-            description={description}
-            forceDriftTest={forceDriftTest}
-            isSubmitting={phase === "submitting"}
-            disabled={phase === "polling" || phase === "ready"}
-            onAddImages={handleAddImages}
-            onRemoveImage={handleRemoveImage}
-            onDescriptionChange={setDescription}
-            onToggleForceDrift={setForceDriftTest}
-            onSubmit={handleSubmit}
-          />
+          {phase !== "ready" && (
+            <ListingUploadForm
+              images={images}
+              description={description}
+              forceDriftTest={forceDriftTest}
+              isSubmitting={phase === "submitting"}
+              disabled={phase === "polling" || phase === "ready"}
+              onAddImages={handleAddImages}
+              onRemoveImage={handleRemoveImage}
+              onDescriptionChange={setDescription}
+              onToggleForceDrift={setForceDriftTest}
+              onSubmit={handleSubmit}
+            />
+          )}
 
           {(phase === "submitting" || phase === "polling" || (phase === "error" && !submitError)) && (
             <JobProgress
@@ -513,8 +522,6 @@ export default function App() {
               regeneratingImage={regeneratingImage}
             />
           )}
-
-          <CostPanel refreshKey={phase === "ready" ? productId || 1 : 0} user={user} />
         </>
       )}
     </GlassShell>

@@ -1,4 +1,4 @@
-import { FolderKanban, Layers, Search, ShieldCheck, Sparkles, X } from "lucide-react";
+import { CircleDollarSign, FolderKanban, Info, Layers, Search, ShieldCheck, Sparkles, X } from "lucide-react";
 import AccountBar from "./AccountBar.jsx";
 
 const NAV_ITEMS = [
@@ -6,6 +6,7 @@ const NAV_ITEMS = [
   { path: "/batch", label: "Batch (≤10)", icon: Layers },
   { path: "/my-listings", label: "My listings", icon: FolderKanban },
   { path: "/check", label: "Check any image", icon: ShieldCheck },
+  { path: "/cost", label: "Cost", icon: CircleDollarSign },
 ];
 
 export default function GlassShell({
@@ -24,7 +25,10 @@ export default function GlassShell({
   children,
 }) {
   const activeRoute =
-    pathname === "/batch" || pathname === "/my-listings" || pathname === "/check"
+    pathname === "/batch" ||
+    pathname === "/my-listings" ||
+    pathname === "/check" ||
+    pathname === "/cost"
       ? pathname
       : "/";
 
@@ -141,9 +145,13 @@ export default function GlassShell({
           <main className="cg-stage">
             <div className="cg-stage-scroll">
               <div className="cg-view-head">
-                <div>
+                <div className="cg-view-title-row">
                   <h1>{title}</h1>
-                  {subtitle && <p className="cg-view-sub">{subtitle}</p>}
+                  {subtitle && (
+                    <span className="cg-info-tip" title={subtitle} aria-label={subtitle}>
+                      <Info size={15} aria-hidden="true" />
+                    </span>
+                  )}
                 </div>
               </div>
 

@@ -20,4 +20,9 @@
   - Sequential pacing (`800ms` delay) between Hindi and Kannada translations in `ai/listing.py` and minimal sequential change in `api/src/workers/extractFactsWorker.js` (`translateLang("hi")` → `800ms` → `translateLang("kn")`).
   - Deleted two stale `ai/cache/` entries with `"Crips"` typo (confirmed `ai/cache/` in `.gitignore`), added `hi`/`kn`/`all_3_langs` timing labels in `client/src/components/ListingResults.jsx`, added `ENABLE_OPENAI=0` to `ai/.env.example`, and created `AGENTS.md`.
 
+- **Part B — UI Declutter (`client/` only)**
+  - Redesigned Results into Hero Summary (Before/After packshot slider + 4 status tiles + 3 compact economics tiles + compact warning banners) and single-tab 5-step workspace (`localStorage` persisted) in `ResultsWorkspace.jsx` + `client/src/styles/partb.css`.
+  - Converted Product Facts to a card grid sorting missing/conflicted cards first with source-icon confidence tooltips (`FactsTable.jsx`), Authenticity to a semicircle gauge with `"Product pixels real - background AI-generated"` headline & `"Why this result?"` accordion (`AuthenticityPanel.jsx`), Claims to `"X kept · Y removed"` chips + collapsed `"View claims"` accordion, Listings to Title+Bullets + collapsed `"More details"` + compact 1-line translation retry notice (`ListingPanel.jsx`), Trust Card to compact horizontal layout (`TrustCard.jsx`), moved full Unit Economics & Quota bar to `/cost` (`CostPanel.jsx`, `GlassShell.jsx`, `App.jsx`), and moved upload/page helper sentences behind `Info` tooltips (`ListingUploadForm.jsx`, `ImagePanel.jsx`, `CheckImagePage.jsx`, `ExportPanel.jsx`, `MyListingsPage.jsx`).
+
+
 

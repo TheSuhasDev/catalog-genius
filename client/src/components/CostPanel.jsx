@@ -32,7 +32,7 @@ function loadRates() {
   }
 }
 
-export default function CostPanel({ refreshKey = 0, user = null }) {
+export default function CostPanel({ refreshKey = 0, user = null, compact = false }) {
   const [rates, setRates] = useState(loadRates);
   const [showSettings, setShowSettings] = useState(false);
   const [usage, setUsage] = useState(null);
@@ -105,6 +105,34 @@ export default function CostPanel({ refreshKey = 0, user = null }) {
   const quotaPct = Math.min(100, Math.round((listingsUsed / listingsLimit) * 100));
   const quotaTone =
     listingsUsed >= listingsLimit ? "coral" : listingsUsed >= listingsLimit - 1 ? "ochre" : "teal";
+
+  if (compact) {
+    return (
+      <div className="cg-compact-econ" aria-label="Unit economics summary">
+        <article className="cg-metric cg-metric-mini">
+          <div className="cg-metric-head">
+            <span>Median time</span>
+            <span className="cg-metric-icon" aria-hidden="true"><Clock3 size={13} /></span>
+          </div>
+          <strong className="cg-metric-value">{p50Text}</strong>
+        </article>
+        <article className="cg-metric cg-metric-mini">
+          <div className="cg-metric-head">
+            <span>Shadow cost</span>
+            <span className="cg-metric-icon" aria-hidden="true"><CircleDollarSign size={13} /></span>
+          </div>
+          <strong className="cg-metric-value">{shadowCostText}</strong>
+        </article>
+        <article className="cg-metric cg-metric-mini" data-tone="teal">
+          <div className="cg-metric-head">
+            <span>Gross margin</span>
+            <span className="cg-metric-icon" aria-hidden="true"><TrendingUp size={13} /></span>
+          </div>
+          <strong className="cg-metric-value">{marginText}</strong>
+        </article>
+      </div>
+    );
+  }
 
   return (
     <section className="cg-panel cg-cost-panel">

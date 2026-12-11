@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useState } from "react";
 import { toPng } from "html-to-image";
+import { Copy, Download, ExternalLink, ShieldCheck } from "lucide-react";
 import QRCode from "qrcode";
 
 function labelMeta(label) {
@@ -53,7 +54,7 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true, showDow
       setQrDataUrl("");
       return undefined;
     }
-    QRCode.toDataURL(fullVerifyUrl, { width: 92, margin: 1 })
+    QRCode.toDataURL(fullVerifyUrl, { width: 84, margin: 1 })
       .then((url) => {
         if (active) setQrDataUrl(url);
       })
@@ -104,6 +105,14 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true, showDow
     }
   }
 
+  const fidelityTitle = fidelity
+    ? `Text: ${typeof fidelity.text_similarity === "number" ? fidelity.text_similarity.toFixed(2) : fidelity.text_similarity || "n/a"} | Shape: ${typeof fidelity.shape_similarity === "number" ? fidelity.shape_similarity.toFixed(2) : "n/a"} | Colour ΔE: ${typeof fidelity.colour_delta_e === "number" ? fidelity.colour_delta_e.toFixed(2) : "n/a"}`
+    : undefined;
+
+  const alignmentTitle = alignment
+    ? `CLIP: ${Number(alignment.score || 0).toFixed(3)} | Margin: ${Number(alignment.margin || 0).toFixed(3)}`
+    : undefined;
+
   return (
     <article
       ref={(node) => {
@@ -111,12 +120,27 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true, showDow
         if (typeof ref === "function") ref(node);
         else if (ref) ref.current = node;
       }}
-      className="trust-card"
+      className="trust-card cg-trust-horizontal"
     >
-      <div className="trust-card-top">
-        <div className="trust-brand">
-          <span className="trust-kicker">Catalog Genius Trust Card</span>
-          {publicId && <span className="trust-id">ID: {publicId}</span>}
+      {qrDataUrl && (
+        <div className="cg-trust-qr-col">
+          <img src={qrDataUrl} alt={`QR for ${publicId}`} className="trust-qr" />
+          {publicId && <span className="trust-id">{publicId}</span>}
+        </div>
+      )}
+
+      <div className="cg-trust-main">
+        <div className="cg-trust-head">
+          <span className="trust-kicker">
+            <ShieldCheck size={14} aria-hidden="true" />
+            Catalog Genius Trust Card
+          </span>
+          {!qrDataUrl && publicId && <span className="trust-id">{publicId}</span>}
+        </div>
+
+        <div className="cg-trust-chips">
+          <span className={`badge image-badge ${badge.cls}`}>{badge.text}</span>
+
           {typeof card.signatureValid === "boolean" && (
             <span
               className={`badge ${
@@ -124,142 +148,74 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true, showDow
               }`}
               title="HMAC-SHA256 over image hash, label, fidelity/alignment, authenticity, and timestamp"
             >
-              {card.signatureValid ? "Signature valid" : "Card or image has been changed"}
+              {card.signatureValid ? "Signature valid" : "Signature mismatch"}
+            </span>
+          )}
+
+          {fidelity && (
+            <span
+              className={`badge ${
+                fidelity.passed ? "badge-claim claim-supported" : "badge-claim claim-contradicted"
+              }`}
+              title={fidelityTitle}
+            >
+              Fidelity: {fidelity.passed ? "Passed" : "Flagged"}
+              {typeof fidelity.shape_similarity === "number" ? ` (${fidelity.shape_similarity.toFixed(2)})` : ""}
+            </span>
+          )}
+
+          {!fidelity && alignment && (
+            <span
+              className={`badge ${
+                alignment.passed ? "badge-claim claim-supported" : "badge-claim claim-unsupported"
+              }`}
+              title={alignmentTitle}
+            >
+              Alignment: {alignment.passed ? "Passed" : "Flagged"}
+            </span>
+          )}
+
+          {auth && authBadge && (
+            <span
+              className={`badge verdict-badge ${authBadge.cls}`}
+              title={Array.isArray(auth.reasons) ? auth.reasons[0] : undefined}
+            >
+              Auth: {authBadge.text} ({Math.round(Number(auth.score ?? 0) * 100)}%)
+            </span>
+          )}
+
+          {reasonCodes.length > 0 && (
+            <span className="badge badge-claim claim-contradicted">
+              {reasonCodes.join(", ")}
             </span>
           )}
         </div>
-        <div className="trust-top-right">
-          <span className={`badge image-badge ${badge.cls}`}>{badge.text}</span>
-          {qrDataUrl && (
-            <img src={qrDataUrl} alt={`QR for ${publicId}`} className="trust-qr" />
-          )}
-        </div>
-      </div>
 
-      <FixedNotice label={card.label} />
-
-      <div className="trust-sections">
-        {fidelity && (
-          <div className="trust-block">
-            <div className="trust-block-head">
-              <strong>Fidelity gate</strong>
-              <span
-                className={`badge ${fidelity.passed ? "badge-claim claim-supported" : "badge-claim claim-contradicted"}`}
-              >
-                {fidelity.passed ? "Passed" : "Flagged"}
-              </span>
-            </div>
-            <div className="trust-metrics">
-              <span title="Printed label OCR match vs source (pass threshold >= 0.95)">
-                Text:{" "}
-                <strong>
-                  {typeof fidelity.text_similarity === "number"
-                    ? fidelity.text_similarity.toFixed(2)
-                    : String(fidelity.text_similarity || "n/a")}
-                </strong>
-              </span>
-              <span title="DINOv2 silhouette/shape cosine similarity (pass threshold >= 0.90)">
-                Shape:{" "}
-                <strong>
-                  {typeof fidelity.shape_similarity === "number"
-                    ? fidelity.shape_similarity.toFixed(2)
-                    : "n/a"}
-                </strong>
-              </span>
-              <span title="Mean CIEDE2000 colour delta over product pixels (pass threshold <= 5.0)">
-                Colour ΔE:{" "}
-                <strong>
-                  {typeof fidelity.colour_delta_e === "number"
-                    ? fidelity.colour_delta_e.toFixed(2)
-                    : "n/a"}
-                </strong>
-              </span>
-            </div>
-            {reasonCodes.length > 0 && (
-              <div className="trust-codes">Reason codes: {reasonCodes.join(", ")}</div>
-            )}
-          </div>
-        )}
-
-        {!fidelity && alignment && (
-          <div className="trust-block">
-            <div className="trust-block-head">
-              <strong>Text-image alignment</strong>
-              <span
-                className={`badge ${alignment.passed ? "badge-claim claim-supported" : "badge-claim claim-unsupported"}`}
-              >
-                {alignment.passed ? "Passed" : "Flagged"}
-              </span>
-            </div>
-            <div className="trust-metrics">
-              <span title="CLIP image-text similarity">
-                CLIP score: <strong>{Number(alignment.score || 0).toFixed(3)}</strong>
-              </span>
-              <span title="Margin above unrelated distractor items (threshold >= 0.02)">
-                Margin: <strong>{Number(alignment.margin || 0).toFixed(3)}</strong>
-              </span>
-              <span>
-                OCR checked: <strong>{alignment.ocr_checked ? "Yes" : "Skipped"}</strong>
-              </span>
-            </div>
-            {reasonCodes.length > 0 && (
-              <div className="trust-codes">Reason codes: {reasonCodes.join(", ")}</div>
-            )}
-          </div>
-        )}
-
-        {auth && (
-          <div className="trust-block trust-auth-block">
-            <div className="trust-auth-info">
-              <div className="trust-block-head">
-                <strong>Authenticity check</strong>
-                <span className={`badge verdict-badge ${authBadge.cls}`}>{authBadge.text}</span>
-              </div>
-              <div className="trust-metrics">
-                <span>
-                  AI-likelihood: <strong>{Math.round(Number(auth.score ?? 0) * 100)}%</strong>
-                </span>
-              </div>
-              {Array.isArray(auth.reasons) && auth.reasons.length > 0 && (
-                <p className="trust-auth-note">{auth.reasons[0]}</p>
-              )}
-            </div>
-
-            {auth.heatmapUrl && (
-              <a
-                href={auth.heatmapUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="trust-heatmap-link"
-                title="Open authenticity heatmap"
-              >
-                <img
-                  src={auth.heatmapUrl}
-                  alt="Authenticity heatmap thumbnail"
-                  className="trust-heatmap-thumb"
-                  crossOrigin="anonymous"
-                />
-              </a>
-            )}
-          </div>
-        )}
+        <FixedNotice label={card.label} />
       </div>
 
       {showLink && publicId && (
-        <div className="trust-card-footer">
-          <a href={`/verify/${publicId}`} target="_blank" rel="noreferrer" className="trust-verify-link">
-            {fullVerifyUrl}
-          </a>
-          <div className="inline-actions">
-            <button type="button" className="btn btn-secondary btn-xs" onClick={handleCopy}>
-              {copied ? "Copied!" : "Copy verify link"}
+        <div className="cg-trust-actions">
+          <button type="button" className="btn btn-secondary btn-xs" onClick={handleCopy}>
+            <Copy size={12} aria-hidden="true" />
+            <span>{copied ? "Copied!" : "Copy link"}</span>
+          </button>
+          {showDownload && (
+            <button type="button" className="btn btn-primary btn-xs" onClick={handleDownloadPng}>
+              <Download size={12} aria-hidden="true" />
+              <span>Download PNG</span>
             </button>
-            {showDownload && (
-              <button type="button" className="btn btn-secondary btn-xs" onClick={handleDownloadPng}>
-                Download PNG
-              </button>
-            )}
-          </div>
+          )}
+          <a
+            href={`/verify/${publicId}`}
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-ghost btn-xs"
+            title={fullVerifyUrl}
+          >
+            <ExternalLink size={12} aria-hidden="true" />
+            <span>Open</span>
+          </a>
         </div>
       )}
     </article>

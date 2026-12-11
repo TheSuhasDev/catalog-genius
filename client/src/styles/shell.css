@@ -81,7 +81,7 @@ body,
   position: relative;
   z-index: 20;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(240px, 400px) minmax(0, 1fr);
+  grid-template-columns: auto minmax(180px, 1fr) auto;
   align-items: center;
   gap: 12px;
   min-block-size: 60px;
@@ -151,6 +151,8 @@ body,
   gap: 8px;
   min-block-size: 42px;
   inline-size: 100%;
+  max-inline-size: 380px;
+  justify-self: center;
   border: 1px solid var(--cg-line);
   border-radius: var(--cg-radius-pill);
   background: var(--cg-inner);
@@ -364,6 +366,9 @@ body,
 @media (max-width: 1120px) {
   .cg-surround {
     inline-size: calc(100% - 64px);
+  }
+  .cg-top-actions .account-pill .btn {
+    max-inline-size: 185px;
   }
   .cg-dock-side {
     left: -20px;

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { ChevronDown, Info } from "lucide-react";
 import VoiceInputButton from "./VoiceInputButton.jsx";
 
 const LANG_TABS = [
@@ -143,6 +144,13 @@ export default function ListingPanel({
         <div>
           <div className="title-with-badges">
             <h2>Multilingual listing</h2>
+            <span
+              className="cg-info-tip"
+              title="Inline editable catalog copy generated only from verified Product Facts across English, हिन्दी, and ಕನ್ನಡ."
+              aria-label="Listing help"
+            >
+              <Info size={14} aria-hidden="true" />
+            </span>
             {isFallbackDraft && (
               <span className="badge badge-status status-conflicted">Basic draft</span>
             )}
@@ -160,9 +168,6 @@ export default function ListingPanel({
               </span>
             )}
           </div>
-          <p className="muted-line">
-            Inline editable catalog copy across English, हिन्दी, and ಕನ್ನಡ
-          </p>
         </div>
 
         <div className="inline-actions">
@@ -284,14 +289,13 @@ export default function ListingPanel({
       )}
 
       {(failedLanguages.length > 0 || warnings.length > 0) && (
-        <div className="partial-banner inline-partial" role="status">
+        <div className="partial-banner inline-partial cg-compact-warn-line" role="status">
           <div className="partial-header">
-            <span className="badge badge-status status-conflicted">Translation notice</span>
-            <strong>
+            <span>
               {failedLanguages.length > 0
-                ? `${failedLanguages.map((l) => (l === "hi" ? "Hindi" : l === "kn" ? "Kannada" : l)).join(" & ")} failed or timed out.`
-                : "Completed using fallback model."}
-            </strong>
+                ? `${failedLanguages.map((l) => (l === "hi" ? "Hindi" : l === "kn" ? "Kannada" : l)).join(" and ")} unavailable`
+                : "Completed using fallback model"}
+            </span>
             {failedLanguages.map((lang) => (
               <button
                 key={lang}
@@ -432,43 +436,51 @@ export default function ListingPanel({
             </ul>
           </div>
 
-          <div className="listing-field">
-            <div className="field-head-copy">
-              <span className="listing-label">Description</span>
-              <CopyBtn text={activeListing.description} label="Copy" />
-            </div>
-            <p className="listing-desc">{activeListing.description}</p>
-          </div>
+          <details className="cg-accordion">
+            <summary className="cg-accordion-trigger">
+              <span>More details</span>
+              <ChevronDown size={15} aria-hidden="true" />
+            </summary>
+            <div className="cg-accordion-body cg-listing-more">
+              <div className="listing-field">
+                <div className="field-head-copy">
+                  <span className="listing-label">Description</span>
+                  <CopyBtn text={activeListing.description} label="Copy" />
+                </div>
+                <p className="listing-desc">{activeListing.description}</p>
+              </div>
 
-          {activeListing.attributes && Object.keys(activeListing.attributes).length > 0 && (
-            <div className="listing-field">
-              <span className="listing-label">Attributes</span>
-              <dl className="attr-grid">
-                {Object.entries(activeListing.attributes).map(([k, v]) => (
-                  <div key={k} className="attr-row">
-                    <dt>{k}</dt>
-                    <dd>{String(v)}</dd>
+              {activeListing.attributes && Object.keys(activeListing.attributes).length > 0 && (
+                <div className="listing-field">
+                  <span className="listing-label">Attributes</span>
+                  <dl className="attr-grid">
+                    {Object.entries(activeListing.attributes).map(([k, v]) => (
+                      <div key={k} className="attr-row">
+                        <dt>{k}</dt>
+                        <dd>{String(v)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              )}
+
+              {Array.isArray(activeListing.tags) && activeListing.tags.length > 0 && (
+                <div className="listing-field">
+                  <div className="field-head-copy">
+                    <span className="listing-label">Tags</span>
+                    <CopyBtn text={activeListing.tags.join(", ")} label="Copy" />
                   </div>
-                ))}
-              </dl>
+                  <div className="tag-list">
+                    {activeListing.tags.map((tag, idx) => (
+                      <span key={idx} className="tag-chip">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-
-          {Array.isArray(activeListing.tags) && activeListing.tags.length > 0 && (
-            <div className="listing-field">
-              <div className="field-head-copy">
-                <span className="listing-label">Tags</span>
-                <CopyBtn text={activeListing.tags.join(", ")} label="Copy" />
-              </div>
-              <div className="tag-list">
-                {activeListing.tags.map((tag, idx) => (
-                  <span key={idx} className="tag-chip">
-                    {tag}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
+          </details>
         </div>
       ) : (
         <div className="empty-state">

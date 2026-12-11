@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Eye, ShieldAlert, ShieldCheck, ShieldQuestion, UploadCloud } from "lucide-react";
+import { Eye, Info, ShieldAlert, ShieldCheck, ShieldQuestion, UploadCloud } from "lucide-react";
 import { authenticateImage } from "../api.js";
 
 function verdictBadgeMeta(verdict) {
@@ -56,12 +56,15 @@ export default function CheckImagePage() {
     <div className="check-page cg-check-page">
       <section className="card cg-check-upload-card">
         <div className="card-head">
-          <div>
+          <div className="cg-head-with-icon">
             <h2>Check any image</h2>
-            <p className="muted-line">
-              Upload any product photo or web image (jpg/png/webp, max 8 MB) to inspect AI
-              authenticity likelihood, regional tile heatmap, and EXIF signals.
-            </p>
+            <span
+              className="cg-info-tip"
+              title="Upload any product photo or web image (JPG/PNG/WebP, max 8 MB) to inspect AI authenticity likelihood, 6×6 patch heatmap, and EXIF/C2PA signals."
+              aria-label="Check any image help"
+            >
+              <Info size={14} aria-hidden="true" />
+            </span>
           </div>
         </div>
 

@@ -35,7 +35,6 @@ export default function MyListingsPage({ user, searchQuery = "", onOpenProduct }
       <div className="card-head">
         <div>
           <h2>My listings</h2>
-          <p className="muted-line">Recent products created in this workspace</p>
         </div>
         {user?.email && (
           <div className="inline-actions">

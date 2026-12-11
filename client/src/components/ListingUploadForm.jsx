@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { AlertCircle, FileText, ImagePlus, Sparkles, Trash2, UploadCloud } from "lucide-react";
+import { FileText, ImagePlus, Info, Sparkles, Trash2, UploadCloud } from "lucide-react";
 import { formatBytes } from "../formatFact.js";
 
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -124,12 +124,16 @@ export default function ListingUploadForm({
               <span className="cg-tile-icon" aria-hidden="true">
                 <ImagePlus size={16} />
               </span>
-              <div>
-                <h2>Product photos (up to 3)</h2>
-                <p>JPG, PNG, WebP · max 8 MB each</p>
-              </div>
+              <h2>Photos</h2>
+              <span
+                className="cg-info-tip"
+                title="Upload 1–3 JPG, PNG, or WebP photos (max 8 MB each). Your real product pixels stay untouched in studio packshots."
+                aria-label="Photo upload guidelines"
+              >
+                <Info size={14} aria-hidden="true" />
+              </span>
             </div>
-            <span className="cg-pill-tag">{images.length} / {MAX_FILES} added</span>
+            <span className="cg-pill-tag">{images.length} / {MAX_FILES}</span>
           </header>
 
           <div className="cg-thumbs-grid">
@@ -146,17 +150,22 @@ export default function ListingUploadForm({
                   <span className="cg-thumb-name" title={item.file.name}>
                     {item.file.name}
                   </span>
-                  <span className="cg-thumb-specs">
-                    {formatBytes(item.file.size)}
-                    {item.width > 0 ? ` · ${item.width}×${item.height} px` : ""}
-                  </span>
-                </div>
-                {Array.isArray(item.tips) && item.tips.length > 0 && (
-                  <div className="cg-thumb-tip" title={item.tips.join(" ")}>
-                    <AlertCircle size={12} aria-hidden="true" />
-                    <span>{item.tips.join(" · ")}</span>
+                  <div className="cg-thumb-specs-row">
+                    <span className="cg-thumb-specs">
+                      {formatBytes(item.file.size)}
+                      {item.width > 0 ? ` · ${item.width}×${item.height}` : ""}
+                    </span>
+                    {Array.isArray(item.tips) && item.tips.length > 0 && (
+                      <span
+                        className="cg-info-tip cg-tip-warn"
+                        title={item.tips.join(" ")}
+                        aria-label={`Photo tip: ${item.tips.join(" ")}`}
+                      >
+                        <Info size={12} aria-hidden="true" />
+                      </span>
+                    )}
                   </div>
-                )}
+                </div>
                 <button
                   type="button"
                   className="cg-thumb-remove"
@@ -184,10 +193,10 @@ export default function ListingUploadForm({
                   {isDragging
                     ? "Drop photos here"
                     : images.length === 0
-                    ? "Drag & drop photos, or click to add"
-                    : `Add photo (${images.length}/${MAX_FILES})`}
+                    ? "Drop 1–3 photos or click to browse"
+                    : `Add (${images.length}/${MAX_FILES})`}
                 </strong>
-                <span className="cg-drop-sub">Real product pixels stay untouched in Studio packshot</span>
+                <span className="cg-drop-sub">JPG, PNG, WebP · max 8 MB</span>
               </button>
             )}
           </div>
@@ -209,12 +218,16 @@ export default function ListingUploadForm({
               <span className="cg-tile-icon" aria-hidden="true">
                 <FileText size={16} />
               </span>
-              <div>
-                <label htmlFor="listing-description" className="cg-label-heading">
-                  Short description
-                </label>
-                <p>Optional if photos are provided</p>
-              </div>
+              <label htmlFor="listing-description" className="cg-label-heading">
+                Description
+              </label>
+              <span
+                className="cg-info-tip"
+                title="Optional when photos are uploaded. Any brand, weight, pack size, or material entered here is merged with OCR and vision facts."
+                aria-label="Description guidelines"
+              >
+                <Info size={14} aria-hidden="true" />
+              </span>
             </div>
             <span className="cg-pill-tag">{description.trim().length} chars</span>
           </header>
@@ -228,9 +241,6 @@ export default function ListingUploadForm({
             onChange={(e) => onDescriptionChange(e.target.value)}
             disabled={disabled || isSubmitting}
           />
-          <p className="cg-desc-hint">
-            Any brand, weight, pack size, or material entered here is merged cleanly with OCR and vision facts.
-          </p>
         </section>
       </div>
 

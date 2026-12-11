@@ -1,0 +1,544 @@
+/* Catalog Genius by AKATSUKI LABS — Part B: Decluttered Visual-First Results & Controls */
+
+.cg-view-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cg-info-tip {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 50%;
+  background: var(--cg-inner);
+  border: 1px solid var(--cg-line);
+  color: var(--cg-muted);
+  cursor: help;
+  flex: none;
+  transition: color var(--cg-ease), border-color var(--cg-ease);
+}
+
+.cg-info-tip:hover {
+  color: var(--cg-ink);
+  border-color: var(--cg-rim);
+}
+
+.cg-info-tip.cg-tip-warn {
+  inline-size: 18px;
+  block-size: 18px;
+  background: var(--cg-ochre-bg);
+  border-color: rgb(241 190 88 / 45%);
+  color: var(--cg-ochre);
+}
+
+.cg-thumb-specs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+/* Results Hero Summary: Left Packshot/Slider + Right 4 Status Tiles */
+.cg-results-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cg-compact-warn-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 13px !important;
+  border-radius: 14px !important;
+  font-size: 12.5px;
+}
+
+.cg-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(290px, 1.05fr) minmax(0, 1.35fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.cg-hero-media {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cg-hero-media-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cg-hero-title-group {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cg-hero-prod-title {
+  font-size: 15px;
+  font-weight: 810;
+  line-height: 1.25;
+  color: var(--cg-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.cg-hero-slider .compare-stage,
+.cg-hero-single {
+  max-width: 100%;
+  max-height: 330px;
+}
+
+.cg-hero-placeholder {
+  min-block-size: 260px;
+  border-radius: 16px;
+  border: 1px dashed var(--cg-rim);
+  display: grid;
+  place-items: center;
+  color: var(--cg-muted);
+  font-weight: 700;
+}
+
+.cg-hero-right {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cg-status-tiles-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  flex: 1;
+}
+
+.cg-status-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-block-size: 118px;
+  padding: 13px 15px !important;
+  gap: 6px;
+}
+
+.cg-status-tile.tone-teal {
+  border-color: rgb(117 218 192 / 42%) !important;
+}
+
+.cg-status-tile.tone-coral {
+  border-color: rgb(255 145 119 / 50%) !important;
+}
+
+.cg-tile-big {
+  font-size: clamp(17px, 1.75vw, 22px);
+  font-weight: 820;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  color: var(--cg-ink);
+}
+
+.cg-tile-retry-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Compact 3-tile economics row inside Results */
+.cg-compact-econ {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cg-metric.cg-metric-mini {
+  min-block-size: 76px;
+  padding: 9px 12px !important;
+}
+
+.cg-metric.cg-metric-mini .cg-metric-value {
+  font-size: clamp(16px, 1.45vw, 21px);
+  margin-block: 2px 0;
+}
+
+.cg-meta-strip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 13px !important;
+}
+
+.cg-meta-strip-row .cg-pill-tag {
+  gap: 5px;
+}
+
+.cg-timings-pop {
+  position: relative;
+  margin-inline-start: auto;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--cg-muted);
+}
+
+.cg-timings-pop summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 4px 10px;
+  border-radius: var(--cg-radius-pill);
+  border: 1px solid var(--cg-line);
+  background: var(--cg-inner);
+  color: var(--cg-ink);
+}
+
+.cg-timings-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 25;
+  min-inline-size: 210px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--cg-rim);
+  background: var(--cg-surface);
+  box-shadow: 0 14px 36px rgb(var(--cg-dark-shadow) / 55%);
+  display: grid;
+  gap: 5px;
+}
+
+.cg-tabs-nav {
+  margin-block-start: 2px;
+}
+
+/* Facts Card Grid (replaces table) */
+.cg-facts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
+  gap: 10px;
+}
+
+.cg-fact-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: 15px;
+  border: 1px solid var(--cg-line);
+  background: var(--cg-inner);
+  min-inline-size: 0;
+}
+
+.cg-fact-card.state-conflicted {
+  border-color: var(--cg-ochre);
+  background: rgb(241 190 88 / 10%);
+}
+
+.cg-fact-card.state-missing {
+  border-color: var(--cg-coral);
+  background: rgb(255 145 119 / 10%);
+}
+
+.cg-fact-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cg-fact-label {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--cg-muted);
+}
+
+.cg-fact-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cg-fact-source-pill {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--cg-line);
+  background: rgb(32 24 22 / 55%);
+  color: var(--cg-muted);
+}
+
+.cg-fact-edit-btn {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cg-muted);
+  cursor: pointer;
+}
+
+.cg-fact-edit-btn:hover {
+  background: var(--cg-raised);
+  color: var(--cg-ink);
+}
+
+.cg-fact-value {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--cg-ink);
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.cg-fact-inline-form,
+.cg-conflict-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cg-fact-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cg-fact-input-row .input {
+  flex: 1;
+  min-inline-size: 0;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.cg-chips-kicker {
+  font-size: 11.5px;
+  font-weight: 740;
+  color: var(--cg-muted);
+  align-self: center;
+}
+
+/* Semicircle Gauge & Compact Authenticity Bar */
+.cg-auth-visual-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px 24px;
+  margin-block: 6px 12px;
+}
+
+.cg-gauge-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.cg-gauge-stage {
+  position: relative;
+  inline-size: 154px;
+  block-size: 86px;
+}
+
+.cg-gauge-wrap.is-compact {
+  margin-inline: auto;
+}
+
+.cg-gauge-wrap.is-compact .cg-gauge-stage {
+  inline-size: 130px;
+  block-size: 74px;
+}
+
+.cg-gauge-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.cg-gauge-center {
+  position: absolute;
+  inset: auto 0 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  line-height: 1.1;
+}
+
+.cg-gauge-center strong {
+  font-size: 13.5px;
+  font-weight: 830;
+}
+
+.cg-gauge-wrap.is-compact .cg-gauge-center strong {
+  font-size: 12.5px;
+}
+
+.cg-gauge-sub {
+  font-size: 11px;
+  font-weight: 660;
+  color: var(--cg-muted);
+  text-align: center;
+  line-height: 1.25;
+}
+
+.cg-auth-band-compact {
+  flex: 1;
+  min-inline-size: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cg-auth-band-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cg-muted);
+}
+
+.cg-scale-sm {
+  height: 20px !important;
+}
+
+/* Shared Accordions (More details / Why this result? / View claims) */
+.cg-accordion {
+  margin-top: 10px;
+  border: 1px solid var(--cg-line);
+  border-radius: 13px;
+  background: rgb(32 24 22 / 34%);
+}
+
+.cg-accordion-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 13px;
+  font-size: 12.5px;
+  font-weight: 750;
+  color: var(--cg-ink);
+  cursor: pointer;
+  list-style: none;
+}
+
+.cg-accordion-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.cg-accordion[open] .cg-accordion-trigger svg {
+  transform: rotate(180deg);
+}
+
+.cg-accordion-body {
+  padding: 0 13px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Claim chip non-wrapping fix */
+.cg-claim-chip-cell {
+  white-space: nowrap;
+}
+
+.cg-claim-chip {
+  white-space: nowrap !important;
+  display: inline-block;
+}
+
+.cg-claims-summary-head {
+  margin-bottom: 4px !important;
+}
+
+/* Compact Horizontal Trust Card */
+.cg-app .trust-card.cg-trust-horizontal {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 18px;
+  padding: 14px 16px;
+}
+
+.cg-trust-qr-col {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.cg-trust-main {
+  flex: 1;
+  min-inline-size: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cg-trust-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cg-trust-head .trust-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cg-trust-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cg-trust-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+
+.cg-trust-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .cg-hero-grid {
+    grid-template-columns: 1fr;
+  }
+  .cg-trust-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Info } from "lucide-react";
 import VoiceInputButton from "./VoiceInputButton.jsx";
 
 function formatLabelBadge(label) {
@@ -86,20 +87,22 @@ export default function ImagePanel({
       <div className="card-head">
         <div>
           <div className="title-with-badges">
-            <h2>Generated image</h2>
+            <h2>Image studio</h2>
             <span className={`badge image-badge label-${outputImage.label || "enhanced"}`}>
               {formatLabelBadge(outputImage.label)}
             </span>
+            <span
+              className="cg-info-tip"
+              title={
+                outputImage.role === "packshot"
+                  ? "Background is AI-generated; the product pixels remain unchanged (verified via 0-diff pixel check & Fidelity Gate)."
+                  : "Generated illustration from Product Facts (not a camera photograph); always labelled AI-generated."
+              }
+              aria-label="Image provenance details"
+            >
+              <Info size={14} aria-hidden="true" />
+            </span>
           </div>
-          {outputImage.role === "packshot" ? (
-            <p className="muted-line">
-              Background is AI-generated; the product pixels are unchanged
-            </p>
-          ) : (
-            <p className="muted-line">
-              Generated illustration from Product Facts (not a camera photograph)
-            </p>
-          )}
         </div>
 
         <div className="export-actions">
@@ -381,11 +384,15 @@ export default function ImagePanel({
       {genericComparison?.genericUrl && (
         <div className="generic-compare-box">
           <div className="card-head">
-            <div>
-              <h3>Anchored Packshot vs. Generic AI Tool</h3>
-              <p className="muted-line">
-                Both outputs run through the exact same Fidelity Gate &amp; Authenticity detector
-              </p>
+            <div className="cg-head-with-icon">
+              <h3>Anchored Packshot vs. Generic AI</h3>
+              <span
+                className="cg-info-tip"
+                title="Both outputs run through the exact same Fidelity Gate and Authenticity detector."
+                aria-label="Comparison info"
+              >
+                <Info size={14} aria-hidden="true" />
+              </span>
             </div>
           </div>
           <div className="compare-cards-grid">
