@@ -1,4 +1,15 @@
 import { useEffect, useState } from "react";
+import {
+  Activity,
+  CircleDollarSign,
+  Clock3,
+  Cpu,
+  Gauge,
+  Image as ImageIcon,
+  SlidersHorizontal,
+  TrendingUp,
+  Zap,
+} from "lucide-react";
 import { getUsageSummary } from "../api.js";
 
 const STORAGE_KEY = "cg_shadow_pricing_v1";
@@ -21,7 +32,7 @@ function loadRates() {
   }
 }
 
-export default function CostPanel({ refreshKey = 0 }) {
+export default function CostPanel({ refreshKey = 0, user = null }) {
   const [rates, setRates] = useState(loadRates);
   const [showSettings, setShowSettings] = useState(false);
   const [usage, setUsage] = useState(null);
@@ -37,7 +48,10 @@ export default function CostPanel({ refreshKey = 0 }) {
           setError("");
         }
       } catch (err) {
-        if (!cancelled) setError(err.message || "Could not load usage metrics.");
+        if (!cancelled) {
+          setUsage(null);
+          setError(err.message || "Could not load usage metrics.");
+        }
       }
     }
     load();
@@ -59,39 +73,97 @@ export default function CostPanel({ refreshKey = 0 }) {
     });
   }
 
-  if (error || !usage) return null;
+  const totalJobs = Number(usage?.total_jobs ?? 0);
+  const trackedJobs = Number(usage?.tracked_jobs ?? 0);
+  const hasJobs = Boolean(usage && totalJobs > 0);
+  const hasTracked = Boolean(usage && trackedJobs > 0);
 
-  const avg = usage.averages || {};
-  const pricing = usage.pricing || {};
+  const avg = usage?.averages || {};
+  const pricing = usage?.pricing || {};
   const shadowCost = Number(pricing.shadow_cost_inr ?? 0);
   const marginInr = Number(pricing.gross_margin_inr ?? 0);
   const marginPct = Number(pricing.gross_margin_pct ?? 0);
 
+  const p50Text = hasJobs && avg.p50_seconds != null ? `${Number(avg.p50_seconds).toFixed(2)}s` : "-";
+  const p95Text = hasJobs && avg.p95_seconds != null ? `${Number(avg.p95_seconds).toFixed(2)}s` : "-";
+  const gpuText = hasTracked && avg.gpu_seconds != null ? `${Number(avg.gpu_seconds).toFixed(2)}s` : "-";
+  const llmCallsText = hasTracked && avg.llm_calls != null ? Number(avg.llm_calls).toFixed(1) : "-";
+  const tokensText =
+    hasTracked && (avg.input_tokens != null || avg.output_tokens != null)
+      ? `${avg.input_tokens ?? 0} / ${avg.output_tokens ?? 0}`
+      : "-";
+  const imgGenText =
+    hasTracked && avg.image_gen_calls != null ? Number(avg.image_gen_calls).toFixed(1) : "-";
+  const apiCostText = hasJobs ? "₹0.00" : "-";
+  const shadowCostText = hasTracked ? `₹${shadowCost.toFixed(2)}` : "-";
+  const marginText = hasTracked ? `₹${marginInr.toFixed(2)}` : "-";
+  const marginSubText = hasTracked ? `${marginPct.toFixed(1)}% vs ₹${rates.listingPriceInr}` : "No completed jobs yet";
+
+  const hasQuota = Boolean(user && typeof user.listingsUsed === "number");
+  const listingsUsed = Number(user?.listingsUsed ?? 0);
+  const listingsLimit = Math.max(1, Number(user?.listingsLimit ?? 5));
+  const quotaPct = Math.min(100, Math.round((listingsUsed / listingsLimit) * 100));
+  const quotaTone =
+    listingsUsed >= listingsLimit ? "coral" : listingsUsed >= listingsLimit - 1 ? "ochre" : "teal";
+
   return (
-    <section className="card cost-panel">
-      <div className="cost-head">
+    <section className="cg-panel cg-cost-panel">
+      <header className="cg-panel-head cg-cost-head">
         <div>
-          <h3>Unit economics & usage</h3>
-          <p className="muted-line">
-            Across {usage.total_jobs || 0} completed job(s) · {usage.tracked_jobs || 0} with call logs · API cost: ₹0.00 (free tier)
+          <h2>Unit economics &amp; usage</h2>
+          <p>
+            {hasJobs
+              ? `Across ${totalJobs} completed job(s) · ${trackedJobs} with call logs · Free-tier live telemetry`
+              : error
+              ? "Usage metrics temporarily unavailable"
+              : "Real pipeline telemetry appears here once jobs complete"}
           </p>
         </div>
-        <div className="cost-head-actions">
-          <span className="badge badge-claim claim-supported">
-            Margin vs ₹{rates.listingPriceInr}: ₹{marginInr.toFixed(2)} ({marginPct.toFixed(1)}%)
-          </span>
+        <div className="cg-cost-actions">
           <button
             type="button"
-            className="btn btn-secondary btn-xs"
+            className="btn btn-secondary btn-xs cg-settings-btn"
             onClick={() => setShowSettings((prev) => !prev)}
           >
-            {showSettings ? "Close settings" : "Shadow rate settings"}
+            <SlidersHorizontal size={13} aria-hidden="true" />
+            <span>{showSettings ? "Close settings" : "Shadow rate settings"}</span>
           </button>
         </div>
-      </div>
+      </header>
+
+      {hasQuota && (
+        <div className="cg-quota-box" role="region" aria-label="Free plan quota">
+          <div className="cg-quota-head">
+            <span className="cg-quota-title">
+              <Gauge size={14} aria-hidden="true" />
+              Free plan quota ({user.monthKey})
+            </span>
+            <span className="cg-quota-counts">
+              <strong>{listingsUsed} / {listingsLimit} listings</strong>
+              {typeof user.checksUsed === "number" && (
+                <> · {user.checksUsed} / {user.checksLimit ?? 10} checks</>
+              )}
+            </span>
+          </div>
+          <div
+            className="cg-capacity-track"
+            role="meter"
+            aria-label="Free plan monthly listings"
+            aria-valuenow={listingsUsed}
+            aria-valuemin={0}
+            aria-valuemax={listingsLimit}
+          >
+            <span
+              className="cg-capacity-fill"
+              data-tone={quotaTone}
+              style={{ width: `${quotaPct}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {showSettings && (
-        <div className="cost-settings-grid">
+        <div className="cost-settings-grid cg-cost-settings">
           <label className="cost-setting-field">
             <span>Target listing price (₹)</span>
             <input
@@ -150,41 +222,105 @@ export default function CostPanel({ refreshKey = 0 }) {
         </div>
       )}
 
-      <div className="timing-grid">
-        <div className="timing-item">
-          <span className="timing-key">Median (p50) time</span>
-          <span className="timing-val">{Number(avg.p50_seconds || 0).toFixed(2)}s</span>
-        </div>
-        <div className="timing-item">
-          <span className="timing-key">p95 job time</span>
-          <span className="timing-val">{Number(avg.p95_seconds || 0).toFixed(2)}s</span>
-        </div>
-        <div className="timing-item">
-          <span className="timing-key">GPU seconds / job</span>
-          <span className="timing-val">{Number(avg.gpu_seconds || 0).toFixed(2)}s</span>
-        </div>
-        <div className="timing-item">
-          <span className="timing-key">LLM calls / job</span>
-          <span className="timing-val">{Number(avg.llm_calls || 0).toFixed(1)}</span>
-        </div>
-        <div className="timing-item">
-          <span className="timing-key">Tokens (in / out)</span>
-          <span className="timing-val">
-            {avg.input_tokens || 0} / {avg.output_tokens || 0}
-          </span>
-        </div>
-        <div className="timing-item">
-          <span className="timing-key">Image-gen calls</span>
-          <span className="timing-val">{Number(avg.image_gen_calls || 0).toFixed(1)}</span>
-        </div>
-        <div className="timing-item">
-          <span className="timing-key">API cost (free tier)</span>
-          <span className="timing-val">₹0.00</span>
-        </div>
-        <div className="timing-item">
-          <span className="timing-key">Prod shadow cost</span>
-          <span className="timing-val">₹{shadowCost.toFixed(2)}</span>
-        </div>
+      <div className="cg-econ-grid">
+        <article className="cg-metric" data-tone="teal">
+          <div className="cg-metric-head">
+            <span>Gross margin</span>
+            <span className="cg-metric-icon" aria-hidden="true">
+              <TrendingUp size={14} />
+            </span>
+          </div>
+          <strong className="cg-metric-value">{marginText}</strong>
+          <span className="cg-metric-caption">{marginSubText}</span>
+        </article>
+
+        <article className="cg-metric">
+          <div className="cg-metric-head">
+            <span>Median (p50) time</span>
+            <span className="cg-metric-icon" aria-hidden="true">
+              <Clock3 size={14} />
+            </span>
+          </div>
+          <strong className="cg-metric-value">{p50Text}</strong>
+          <span className="cg-metric-caption">End-to-end job</span>
+        </article>
+
+        <article className="cg-metric">
+          <div className="cg-metric-head">
+            <span>p95 job time</span>
+            <span className="cg-metric-icon" aria-hidden="true">
+              <Activity size={14} />
+            </span>
+          </div>
+          <strong className="cg-metric-value">{p95Text}</strong>
+          <span className="cg-metric-caption">Tail latency</span>
+        </article>
+
+        <article className="cg-metric">
+          <div className="cg-metric-head">
+            <span>GPU seconds / job</span>
+            <span className="cg-metric-icon" aria-hidden="true">
+              <Cpu size={14} />
+            </span>
+          </div>
+          <strong className="cg-metric-value">{gpuText}</strong>
+          <span className="cg-metric-caption">Cutout, fidelity &amp; CLIP</span>
+        </article>
+
+        <article className="cg-metric">
+          <div className="cg-metric-head">
+            <span>LLM calls / job</span>
+            <span className="cg-metric-icon" aria-hidden="true">
+              <Zap size={14} />
+            </span>
+          </div>
+          <strong className="cg-metric-value">{llmCallsText}</strong>
+          <span className="cg-metric-caption">Facts, listing, claims</span>
+        </article>
+
+        <article className="cg-metric">
+          <div className="cg-metric-head">
+            <span>Tokens (in / out)</span>
+            <span className="cg-metric-icon" aria-hidden="true">
+              <Activity size={14} />
+            </span>
+          </div>
+          <strong className="cg-metric-value cg-metric-compact">{tokensText}</strong>
+          <span className="cg-metric-caption">Average per job</span>
+        </article>
+
+        <article className="cg-metric">
+          <div className="cg-metric-head">
+            <span>Image-gen calls</span>
+            <span className="cg-metric-icon" aria-hidden="true">
+              <ImageIcon size={14} />
+            </span>
+          </div>
+          <strong className="cg-metric-value">{imgGenText}</strong>
+          <span className="cg-metric-caption">Background &amp; text-only</span>
+        </article>
+
+        <article className="cg-metric">
+          <div className="cg-metric-head">
+            <span>API cost (free tier)</span>
+            <span className="cg-metric-icon" aria-hidden="true">
+              <CircleDollarSign size={14} />
+            </span>
+          </div>
+          <strong className="cg-metric-value">{apiCostText}</strong>
+          <span className="cg-metric-caption">Actual billed</span>
+        </article>
+
+        <article className="cg-metric">
+          <div className="cg-metric-head">
+            <span>Prod shadow cost</span>
+            <span className="cg-metric-icon" aria-hidden="true">
+              <CircleDollarSign size={14} />
+            </span>
+          </div>
+          <strong className="cg-metric-value">{shadowCostText}</strong>
+          <span className="cg-metric-caption">At shadow rates</span>
+        </article>
       </div>
     </section>
   );

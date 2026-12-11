@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import JSZip from "jszip";
 import { toPng } from "html-to-image";
+import { Archive, FileSpreadsheet, Share2 } from "lucide-react";
 import { getExportTemplates, getExportUrl } from "../api.js";
 
 export default function ExportPanel({ product, trustCardRefs }) {
@@ -95,7 +96,7 @@ export default function ExportPanel({ product, trustCardRefs }) {
         const node = nodes[i];
         if (!node) continue;
         try {
-          const dataUrl = await toPng(node, { cacheBust: true, backgroundColor: "#ffffff" });
+          const dataUrl = await toPng(node, { cacheBust: true, backgroundColor: "#2a211d" });
           const b64 = dataUrl.split(",")[1];
           if (b64) {
             zip.file(`trust-cards/trust-card-${i + 1}.png`, b64, { base64: true });
@@ -134,50 +135,54 @@ export default function ExportPanel({ product, trustCardRefs }) {
         <a
           href={hasListings ? getExportUrl(product._id, "csv") : undefined}
           download={`catalog-genius-${product._id}-csv.csv`}
-          className={`btn btn-secondary ${!hasListings ? "btn-disabled" : ""}`}
+          className={`btn btn-secondary cg-export-btn ${!hasListings ? "btn-disabled" : ""}`}
           aria-disabled={!hasListings}
           title={!hasListings ? disabledReason : "Download multilingual tabular CSV (EN/HI/KN)"}
           onClick={(e) => {
             if (!hasListings) e.preventDefault();
           }}
         >
-          Generic CSV
+          <FileSpreadsheet size={14} aria-hidden="true" />
+          <span>Generic CSV</span>
         </a>
 
         <a
           href={hasListings ? getExportUrl(product._id, "woocommerce") : undefined}
           download={`catalog-genius-${product._id}-woocommerce.csv`}
-          className={`btn btn-secondary ${!hasListings ? "btn-disabled" : ""}`}
+          className={`btn btn-secondary cg-export-btn ${!hasListings ? "btn-disabled" : ""}`}
           aria-disabled={!hasListings}
           title={!hasListings ? disabledReason : "Download WooCommerce product import CSV"}
           onClick={(e) => {
             if (!hasListings) e.preventDefault();
           }}
         >
-          WooCommerce CSV
+          <FileSpreadsheet size={14} aria-hidden="true" />
+          <span>WooCommerce CSV</span>
         </a>
 
         <a
           href={hasListings ? getExportUrl(product._id, "shopify") : undefined}
           download={`catalog-genius-${product._id}-shopify.csv`}
-          className={`btn btn-secondary ${!hasListings ? "btn-disabled" : ""}`}
+          className={`btn btn-secondary cg-export-btn ${!hasListings ? "btn-disabled" : ""}`}
           aria-disabled={!hasListings}
           title={!hasListings ? disabledReason : "Download Shopify admin product import CSV"}
           onClick={(e) => {
             if (!hasListings) e.preventDefault();
           }}
         >
-          Shopify CSV
+          <FileSpreadsheet size={14} aria-hidden="true" />
+          <span>Shopify CSV</span>
         </a>
 
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-primary cg-export-btn"
           disabled={!hasListings || zipping}
           title={!hasListings ? disabledReason : "Bundle images, CSVs, and Trust Cards in one ZIP"}
           onClick={handleDownloadPackZip}
         >
-          {zipping ? "Building ZIP..." : "Download listing pack (zip)"}
+          <Archive size={14} aria-hidden="true" />
+          <span>{zipping ? "Building ZIP..." : "Download listing pack (zip)"}</span>
         </button>
 
         {whatsappHref && (
@@ -185,10 +190,11 @@ export default function ExportPanel({ product, trustCardRefs }) {
             href={whatsappHref}
             target="_blank"
             rel="noreferrer"
-            className="btn btn-secondary"
+            className="btn btn-secondary cg-export-btn"
             title="Share listing title, key bullets, and public verify link on WhatsApp"
           >
-            Share on WhatsApp
+            <Share2 size={14} aria-hidden="true" />
+            <span>Share on WhatsApp</span>
           </a>
         )}
       </div>

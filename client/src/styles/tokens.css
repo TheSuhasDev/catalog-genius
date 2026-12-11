@@ -1,0 +1,60 @@
+/* Catalog Genius by AKATSUKI LABS — Design Tokens (Dark Glass Theme) */
+
+:root {
+  color-scheme: dark;
+
+  /* Core typography */
+  --cg-font-sans: "Manrope Variable", "Manrope", "Noto Sans Devanagari", "Noto Sans Kannada", system-ui, -apple-system, sans-serif;
+  --cg-font-devanagari: "Noto Sans Devanagari", var(--cg-font-sans);
+  --cg-font-kannada: "Noto Sans Kannada", var(--cg-font-sans);
+
+  /* Ink & borders (WCAG AA+ on espresso-charcoal glass) */
+  --cg-ink: #fff6e9;
+  --cg-muted: #e5d5c7;
+  --cg-dim: #cbb8a8;
+  --cg-line: rgb(243 221 198 / 20%);
+  --cg-rim: rgb(255 236 212 / 30%);
+  --cg-edge-light: rgb(255 242 225 / 44%);
+  --cg-edge-shade: rgb(11 6 5 / 36%);
+  --cg-gloss: rgb(255 237 213 / 12%);
+
+  /* Dark glass & solid fallback surfaces */
+  --cg-bg-base: #2a211d;
+  --cg-bg-deep: #1d1614;
+  --cg-surface: #3b302c;
+  --cg-surface-card: #433631;
+  --cg-surface-raised: #53443e;
+  --cg-frame: rgb(42 31 29 / 60%);
+  --cg-rail: rgb(45 32 30 / 70%);
+  --cg-card: rgb(49 38 35 / 66%);
+  --cg-card-light: rgb(106 88 81 / 28%);
+  --cg-raised: rgb(80 67 61 / 86%);
+  --cg-inner: rgb(78 61 56 / 54%);
+  --cg-input-bg: rgb(32 24 22 / 72%);
+  --cg-track: rgb(245 226 212 / 16%);
+
+  /* Interactive pills & semantic accents */
+  --cg-primary: #f3ddca;
+  --cg-primary-ink: #231a16;
+  --cg-pick: #f9eee0;
+  --cg-pick-ink: #241b17;
+  --cg-coral: #ff9177;
+  --cg-coral-bg: rgb(255 145 119 / 16%);
+  --cg-teal: #75dac0;
+  --cg-teal-bg: rgb(117 218 192 / 16%);
+  --cg-ochre: #f1be58;
+  --cg-ochre-bg: rgb(241 190 88 / 16%);
+  --cg-focus: #f9bf9b;
+
+  /* Shadows, radii & blur */
+  --cg-dark-shadow: 10 4 3;
+  --cg-panel-frost: 14px;
+  --cg-rail-frost: 16px;
+  --cg-radius-stage: 32px;
+  --cg-radius-card: 20px;
+  --cg-radius-inner: 12px;
+  --cg-radius-pill: 999px;
+
+  /* Transition timing */
+  --cg-ease: 0.2s cubic-bezier(0.24, 0.89, 0.26, 1);
+}

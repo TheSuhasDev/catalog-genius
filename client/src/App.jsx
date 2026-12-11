@@ -27,7 +27,7 @@ import BatchPage from "./components/BatchPage.jsx";
 import CheckImagePage from "./components/CheckImagePage.jsx";
 import VerifyPage from "./components/VerifyPage.jsx";
 import CostPanel from "./components/CostPanel.jsx";
-import AccountBar from "./components/AccountBar.jsx";
+import GlassShell from "./components/GlassShell.jsx";
 
 const POLL_INTERVAL_MS = 1200;
 
@@ -47,6 +47,7 @@ export default function App() {
   const [regenerating, setRegenerating] = useState(false);
   const [regeneratingImage, setRegeneratingImage] = useState(false);
   const [user, setUser] = useState(null);
+  const [listingsSearch, setListingsSearch] = useState("");
 
   useEffect(() => {
     getAuthMe()
@@ -416,141 +417,106 @@ export default function App() {
     description.length > 0 ||
     phase !== "idle";
 
+  const pageTitle = isCheckRoute
+    ? "Check any image"
+    : isMyListingsRoute
+    ? "My listings"
+    : isBatchRoute
+    ? "Batch upload"
+    : "Create listing";
+
+  const pageSubtitle = isCheckRoute
+    ? "Inspect any product image for AI generation probability, region heatmap, and EXIF signals."
+    : isMyListingsRoute
+    ? "Reopen generated products, review audit scores, and download updated packs."
+    : isBatchRoute
+    ? "Queue up to 10 SKU descriptions through BullMQ and export one combined CSV."
+    : "Upload product photos or a description to extract structured catalog facts and verified listings.";
+
   return (
-    <div className="page">
-      <header className="page-header">
-        <div>
-          <h1>
-            {isCheckRoute
-              ? "Check any image"
-              : isMyListingsRoute
-              ? "My listings"
-              : isBatchRoute
-              ? "Batch upload"
-              : "Create listing"}
-          </h1>
-          <p className="subtitle">
-            {isCheckRoute
-              ? "Inspect any product image for AI generation probability, region heatmap, and EXIF signals."
-              : isMyListingsRoute
-              ? "Reopen generated products, review audit scores, and download updated packs."
-              : isBatchRoute
-              ? "Queue up to 10 SKU descriptions through BullMQ and export one combined CSV."
-              : "Upload product photos or a description to extract structured catalog facts and verified listings."}
-          </p>
-        </div>
-        <div className="header-actions">
-          <nav className="top-nav" aria-label="Main navigation">
-            <button
-              type="button"
-              className={`nav-tab ${!isCheckRoute && !isMyListingsRoute && !isBatchRoute ? "active" : ""}`}
-              onClick={() => navigate("/")}
-            >
-              Create listing
-            </button>
-            <button
-              type="button"
-              className={`nav-tab ${isBatchRoute ? "active" : ""}`}
-              onClick={() => navigate("/batch")}
-            >
-              Batch (≤10)
-            </button>
-            <button
-              type="button"
-              className={`nav-tab ${isMyListingsRoute ? "active" : ""}`}
-              onClick={() => navigate("/my-listings")}
-            >
-              My listings
-            </button>
-            <button
-              type="button"
-              className={`nav-tab ${isCheckRoute ? "active" : ""}`}
-              onClick={() => navigate("/check")}
-            >
-              Check any image
-            </button>
-          </nav>
-          {!isCheckRoute && !isMyListingsRoute && !isBatchRoute && canReset && (
-            <button type="button" className="btn btn-secondary" onClick={handleStartOver}>
-              Start over
-            </button>
-          )}
-          <AccountBar
-            user={user}
-            onLogin={handleLogin}
-            onLogout={handleLogout}
-            onDeleteMyData={handleDeleteMyData}
+    <GlassShell
+      pathname={pathname}
+      onNavigate={navigate}
+      title={pageTitle}
+      subtitle={pageSubtitle}
+      searchQuery={listingsSearch}
+      onSearchChange={setListingsSearch}
+      showStartOver={!isCheckRoute && !isMyListingsRoute && !isBatchRoute && canReset}
+      onStartOver={handleStartOver}
+      user={user}
+      onLogin={handleLogin}
+      onLogout={handleLogout}
+      onDeleteMyData={handleDeleteMyData}
+    >
+      {isCheckRoute ? (
+        <CheckImagePage />
+      ) : isBatchRoute ? (
+        <BatchPage onOpenProduct={handleOpenSavedProduct} />
+      ) : isMyListingsRoute ? (
+        <MyListingsPage
+          user={user}
+          searchQuery={listingsSearch}
+          onOpenProduct={handleOpenSavedProduct}
+        />
+      ) : (
+        <>
+          <ListingUploadForm
+            images={images}
+            description={description}
+            forceDriftTest={forceDriftTest}
+            isSubmitting={phase === "submitting"}
+            disabled={phase === "polling" || phase === "ready"}
+            onAddImages={handleAddImages}
+            onRemoveImage={handleRemoveImage}
+            onDescriptionChange={setDescription}
+            onToggleForceDrift={setForceDriftTest}
+            onSubmit={handleSubmit}
           />
-        </div>
-      </header>
 
-      <main className="page-body">
-        {isCheckRoute ? (
-          <CheckImagePage />
-        ) : isBatchRoute ? (
-          <BatchPage onOpenProduct={handleOpenSavedProduct} />
-        ) : isMyListingsRoute ? (
-          <MyListingsPage user={user} onOpenProduct={handleOpenSavedProduct} />
-        ) : (
-          <>
-            <ListingUploadForm
-              images={images}
-              description={description}
-              forceDriftTest={forceDriftTest}
-              isSubmitting={phase === "submitting"}
-              disabled={phase === "polling" || phase === "ready"}
-              onAddImages={handleAddImages}
-              onRemoveImage={handleRemoveImage}
-              onDescriptionChange={setDescription}
-              onToggleForceDrift={setForceDriftTest}
-              onSubmit={handleSubmit}
+          {(phase === "submitting" || phase === "polling" || (phase === "error" && !submitError)) && (
+            <JobProgress
+              stage={phase === "submitting" ? "uploading" : jobState.stage}
+              progress={phase === "submitting" ? 5 : jobState.progress}
+              steps={jobState.steps}
+              error={jobState.error}
+              isPolling={phase === "polling"}
+              onRetry={handleSubmit}
             />
+          )}
 
-            {(phase === "submitting" || phase === "polling" || (phase === "error" && !submitError)) && (
-              <JobProgress
-                stage={phase === "submitting" ? "uploading" : jobState.stage}
-                progress={phase === "submitting" ? 5 : jobState.progress}
-                steps={jobState.steps}
-                error={jobState.error}
-                isPolling={phase === "polling"}
-                onRetry={handleSubmit}
-              />
-            )}
+          {phase === "error" && submitError && (
+            <section className="card error-banner" role="alert">
+              <span className="error-text">{submitError}</span>
+              <button type="button" className="btn btn-secondary" onClick={handleSubmit}>
+                Try again
+              </button>
+            </section>
+          )}
 
-            {phase === "error" && submitError && (
-              <section className="card error-banner" role="alert">
-                <span className="error-text">{submitError}</span>
-                <button type="button" className="btn btn-secondary" onClick={handleSubmit}>
-                  Try again
-                </button>
-              </section>
-            )}
+          {(phase === "ready" || phase === "polling") && product && (
+            <ResultsWorkspace
+              product={product}
+              jobError={jobState.error}
+              isGenerating={phase === "polling"}
+              onSaveFact={handleSaveFact}
+              onRegenerateListing={handleRegenerateListing}
+              onRegenerateImage={handleRegenerateImage}
+              onRerunFidelity={handleRerunFidelity}
+              onCompareGeneric={handleCompareGeneric}
+              onGenerateVariants={handleGenerateVariants}
+              onSelectVariant={handleSelectVariant}
+              onApprove={handleApprove}
+              onRefine={handleRefine}
+              onRetryLanguage={handleRetryLanguage}
+              onSaveListingEdit={handleSaveListingEdit}
+              regeneratingListing={regenerating}
+              regeneratingImage={regeneratingImage}
+            />
+          )}
 
-            {(phase === "ready" || phase === "polling") && product && (
-              <ResultsWorkspace
-                product={product}
-                jobError={jobState.error}
-                isGenerating={phase === "polling"}
-                onSaveFact={handleSaveFact}
-                onRegenerateListing={handleRegenerateListing}
-                onRegenerateImage={handleRegenerateImage}
-                onRerunFidelity={handleRerunFidelity}
-                onCompareGeneric={handleCompareGeneric}
-                onGenerateVariants={handleGenerateVariants}
-                onSelectVariant={handleSelectVariant}
-                onApprove={handleApprove}
-                onRefine={handleRefine}
-                onRetryLanguage={handleRetryLanguage}
-                onSaveListingEdit={handleSaveListingEdit}
-                regeneratingListing={regenerating}
-                regeneratingImage={regeneratingImage}
-              />
-            )}
-
-            <CostPanel refreshKey={phase === "ready" ? productId || 1 : 0} />
-          </>
-        )}
-      </main>
-    </div>
+          <CostPanel refreshKey={phase === "ready" ? productId || 1 : 0} user={user} />
+        </>
+      )}
+    </GlassShell>
   );
 }

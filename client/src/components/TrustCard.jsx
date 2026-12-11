@@ -93,7 +93,7 @@ const TrustCard = forwardRef(function TrustCard({ card, showLink = true, showDow
     try {
       const dataUrl = await toPng(internalRefEl, {
         cacheBust: true,
-        backgroundColor: "#ffffff",
+        backgroundColor: "#2a211d",
       });
       const link = document.createElement("a");
       link.download = `trust-card-${publicId || "preview"}.png`;

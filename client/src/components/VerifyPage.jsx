@@ -53,7 +53,7 @@ export default function VerifyPage({ publicId }) {
     try {
       const dataUrl = await toPng(captureRef.current, {
         cacheBust: true,
-        backgroundColor: "#ffffff",
+        backgroundColor: "#2a211d",
       });
       const link = document.createElement("a");
       link.download = `trust-card-${publicId}.png`;
@@ -88,25 +88,40 @@ export default function VerifyPage({ publicId }) {
 
   if (loading) {
     return (
-      <main className="verify-standalone">
-        <div className="card">Loading Trust Card...</div>
-      </main>
+      <div className="cg-app cg-verify-app">
+        <div className="cg-ambient" aria-hidden="true" />
+        <main className="verify-standalone">
+          <div className="card">Loading Trust Card...</div>
+        </main>
+      </div>
     );
   }
 
   if (error && !card) {
     return (
-      <main className="verify-standalone">
-        <div className="card error-banner" role="alert">
-          <span className="error-text">{error}</span>
-        </div>
-      </main>
+      <div className="cg-app cg-verify-app">
+        <div className="cg-ambient" aria-hidden="true" />
+        <main className="verify-standalone">
+          <div className="card error-banner" role="alert">
+            <span className="error-text">{error}</span>
+          </div>
+        </main>
+      </div>
     );
   }
 
   return (
-    <main className="verify-standalone">
-      <div className="verify-toolbar">
+    <div className="cg-app cg-verify-app">
+      <div className="cg-ambient" aria-hidden="true" />
+      <main className="verify-standalone">
+        <header className="verify-brand-bar card">
+          <div className="cg-brand-text">
+            <strong>CATALOG GENIUS</strong>
+            <small>by AKATSUKI LABS · Public Provenance Verification</small>
+          </div>
+          <span className="badge badge-category">Read-only Trust Card</span>
+        </header>
+        <div className="verify-toolbar">
         {typeof card?.signatureValid === "boolean" && (
           <span
             className={`badge ${
@@ -213,5 +228,6 @@ export default function VerifyPage({ publicId }) {
         <TrustCard card={card} showLink={false} />
       </div>
     </main>
+    </div>
   );
 }

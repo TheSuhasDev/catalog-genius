@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Eye, ShieldAlert, ShieldCheck, ShieldQuestion, UploadCloud } from "lucide-react";
 import { authenticateImage } from "../api.js";
 
 function verdictBadgeMeta(verdict) {
@@ -52,8 +53,8 @@ export default function CheckImagePage() {
     result?.heatmap_base64 ? `data:image/png;base64,${result.heatmap_base64}` : "";
 
   return (
-    <div className="check-page">
-      <section className="card">
+    <div className="check-page cg-check-page">
+      <section className="card cg-check-upload-card">
         <div className="card-head">
           <div>
             <h2>Check any image</h2>
@@ -64,13 +65,14 @@ export default function CheckImagePage() {
           </div>
         </div>
 
-        <label className="upload-drop">
+        <label className="upload-drop cg-check-drop">
           <input
             type="file"
             accept="image/jpeg,image/png,image/webp"
             onChange={handleFileChange}
             disabled={loading}
           />
+          <UploadCloud size={20} aria-hidden="true" />
           <span>{loading ? "Analyzing image..." : file ? `Selected: ${file.name}` : "Choose an image to analyze"}</span>
         </label>
 
@@ -83,26 +85,49 @@ export default function CheckImagePage() {
 
       {result && (
         <section className="card auth-result-card">
-          <div className="card-head">
-            <div className="auth-verdict-row">
-              <span className={`badge verdict-badge ${badge.cls}`}>{badge.label}</span>
-              <span className="auth-score-text">
-                Score: <strong>{Number(result.score).toFixed(2)}</strong>
+          <div className="cg-check-hero-row">
+            <div
+              className="cg-metric cg-check-verdict-tile"
+              data-tone={result.verdict === "likely_real" ? "teal" : undefined}
+            >
+              <div className="cg-metric-head">
+                <span>Authenticity verdict</span>
+                <span className="cg-metric-icon" aria-hidden="true">
+                  {result.verdict === "likely_real" ? (
+                    <ShieldCheck size={15} />
+                  ) : result.verdict === "likely_ai" ? (
+                    <ShieldAlert size={15} />
+                  ) : (
+                    <ShieldQuestion size={15} />
+                  )}
+                </span>
+              </div>
+              <strong className="cg-metric-value">{badge.label}</strong>
+              <span className="cg-metric-caption">
+                AI likelihood {Math.round(Number(result.score || 0) * 100)}% (score{" "}
+                {Number(result.score).toFixed(2)})
+                {typeof result.seconds === "number" ? ` · ${result.seconds.toFixed(2)}s` : ""}
               </span>
-              {typeof result.seconds === "number" && (
-                <span className="muted-line">({result.seconds.toFixed(2)}s)</span>
-              )}
             </div>
 
-            {heatmapSrc && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setShowHeatmap((prev) => !prev)}
-              >
-                {showHeatmap ? "Show original image" : "Show heatmap overlay"}
-              </button>
-            )}
+            <div className="cg-check-meta-actions">
+              <div className="auth-verdict-row">
+                <span className={`badge verdict-badge ${badge.cls}`}>{badge.label}</span>
+                <span className="muted-line">
+                  Bands: 0–35% Real · 35–{aiCutoffPct}% Inconclusive · &gt;{aiCutoffPct}% Likely AI
+                </span>
+              </div>
+              {heatmapSrc && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowHeatmap((prev) => !prev)}
+                >
+                  <Eye size={14} aria-hidden="true" />
+                  <span>{showHeatmap ? "Show original image" : "Show heatmap overlay"}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="auth-result-grid">

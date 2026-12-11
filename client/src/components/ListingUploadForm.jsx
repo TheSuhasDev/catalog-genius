@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { AlertCircle, FileText, ImagePlus, Sparkles, Trash2, UploadCloud } from "lucide-react";
 import { formatBytes } from "../formatFact.js";
 
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -19,15 +20,15 @@ export default function ListingUploadForm({
 }) {
   const inputRef = useRef(null);
   const [validationError, setValidationError] = useState("");
+  const [isDragging, setIsDragging] = useState(false);
 
   const canSubmit =
     !disabled &&
     !isSubmitting &&
     (images.length > 0 || description.trim().length > 0);
 
-  function handleFileChange(event) {
-    const selected = Array.from(event.target.files || []);
-    event.target.value = "";
+  function validateAndAdd(rawFiles) {
+    const selected = Array.from(rawFiles || []);
     if (selected.length === 0) return;
 
     const remainingSlots = MAX_FILES - images.length;
@@ -61,6 +62,46 @@ export default function ListingUploadForm({
     }
   }
 
+  function handleFileChange(event) {
+    const selected = Array.from(event.target.files || []);
+    event.target.value = "";
+    validateAndAdd(selected);
+  }
+
+  function handleDragEnter(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!disabled && !isSubmitting && images.length < MAX_FILES) {
+      setIsDragging(true);
+    }
+  }
+
+  function handleDragOver(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!disabled && !isSubmitting && images.length < MAX_FILES && !isDragging) {
+      setIsDragging(true);
+    }
+  }
+
+  function handleDragLeave(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.currentTarget.contains(event.relatedTarget)) return;
+    setIsDragging(false);
+  }
+
+  function handleDrop(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDragging(false);
+    if (disabled || isSubmitting) return;
+    const dropped = event.dataTransfer?.files;
+    if (dropped && dropped.length > 0) {
+      validateAndAdd(dropped);
+    }
+  }
+
   function handleFormSubmit(event) {
     event.preventDefault();
     if (!canSubmit) return;
@@ -69,44 +110,62 @@ export default function ListingUploadForm({
   }
 
   return (
-    <form className="card form-card" onSubmit={handleFormSubmit}>
-      <div className="form-grid">
-        <div className="field">
-          <div className="field-header">
-            <label className="label">Product photos (up to 3)</label>
-            <span className="hint">JPG, PNG, WebP · max 8 MB each</span>
-          </div>
+    <form className="cg-upload-shell" onSubmit={handleFormSubmit}>
+      <div className="cg-upload-grid">
+        <section
+          className={`cg-panel cg-drop-panel ${isDragging ? "is-dragging" : ""}`}
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          <header className="cg-panel-head">
+            <div className="cg-head-with-icon">
+              <span className="cg-tile-icon" aria-hidden="true">
+                <ImagePlus size={16} />
+              </span>
+              <div>
+                <h2>Product photos (up to 3)</h2>
+                <p>JPG, PNG, WebP · max 8 MB each</p>
+              </div>
+            </div>
+            <span className="cg-pill-tag">{images.length} / {MAX_FILES} added</span>
+          </header>
 
-          <div className="thumbs-row">
+          <div className="cg-thumbs-grid">
             {images.map((item) => (
-              <div className="thumb-card" key={item.id}>
-                <img
-                  src={item.previewUrl}
-                  alt={item.file.name}
-                  className="thumb-img"
-                />
-                <div className="thumb-meta">
-                  <span className="thumb-name" title={item.file.name}>
+              <div className="cg-thumb-card" key={item.id}>
+                <div className="cg-thumb-frame">
+                  <img
+                    src={item.previewUrl}
+                    alt={item.file.name}
+                    className="cg-thumb-img"
+                  />
+                </div>
+                <div className="cg-thumb-meta">
+                  <span className="cg-thumb-name" title={item.file.name}>
                     {item.file.name}
                   </span>
-                  <span className="thumb-size">{formatBytes(item.file.size)}</span>
-                  {item.width > 0 && (
-                    <span className="thumb-size">{item.width}×{item.height} px</span>
-                  )}
+                  <span className="cg-thumb-specs">
+                    {formatBytes(item.file.size)}
+                    {item.width > 0 ? ` · ${item.width}×${item.height} px` : ""}
+                  </span>
                 </div>
                 {Array.isArray(item.tips) && item.tips.length > 0 && (
-                  <div className="thumb-tips" title={item.tips.join(" ")}>
-                    {item.tips[0]}
+                  <div className="cg-thumb-tip" title={item.tips.join(" ")}>
+                    <AlertCircle size={12} aria-hidden="true" />
+                    <span>{item.tips.join(" · ")}</span>
                   </div>
                 )}
                 <button
                   type="button"
-                  className="thumb-remove"
+                  className="cg-thumb-remove"
                   onClick={() => onRemoveImage(item.id)}
                   disabled={disabled || isSubmitting}
                   aria-label={`Remove ${item.file.name}`}
                 >
-                  Remove
+                  <Trash2 size={13} aria-hidden="true" />
+                  <span>Remove</span>
                 </button>
               </div>
             ))}
@@ -114,16 +173,21 @@ export default function ListingUploadForm({
             {images.length < MAX_FILES && (
               <button
                 type="button"
-                className="upload-tile"
+                className={`cg-dropzone-tile ${images.length === 0 ? "is-wide" : ""}`}
                 onClick={() => inputRef.current?.click()}
                 disabled={disabled || isSubmitting}
               >
-                <span className="upload-plus">+</span>
-                <span>
-                  {images.length === 0
-                    ? "Add photos"
-                    : `Add photo (${images.length}/${MAX_FILES})`}
+                <span className="cg-drop-icon" aria-hidden="true">
+                  <UploadCloud size={22} />
                 </span>
+                <strong>
+                  {isDragging
+                    ? "Drop photos here"
+                    : images.length === 0
+                    ? "Drag & drop photos, or click to add"
+                    : `Add photo (${images.length}/${MAX_FILES})`}
+                </strong>
+                <span className="cg-drop-sub">Real product pixels stay untouched in Studio packshot</span>
               </button>
             )}
           </div>
@@ -137,36 +201,51 @@ export default function ListingUploadForm({
             onChange={handleFileChange}
             disabled={disabled || isSubmitting}
           />
-        </div>
+        </section>
 
-        <div className="field">
-          <div className="field-header">
-            <label htmlFor="listing-description" className="label">
-              Short description
-            </label>
-            <span className="hint">Optional if photos are provided</span>
-          </div>
+        <section className="cg-panel cg-desc-panel">
+          <header className="cg-panel-head">
+            <div className="cg-head-with-icon">
+              <span className="cg-tile-icon" aria-hidden="true">
+                <FileText size={16} />
+              </span>
+              <div>
+                <label htmlFor="listing-description" className="cg-label-heading">
+                  Short description
+                </label>
+                <p>Optional if photos are provided</p>
+              </div>
+            </div>
+            <span className="cg-pill-tag">{description.trim().length} chars</span>
+          </header>
+
           <textarea
             id="listing-description"
-            className="textarea"
-            rows={5}
+            className="textarea cg-desc-textarea"
+            rows={6}
             placeholder="e.g. Organic Green Tea 200 g tin, loose leaf, packed in Japan"
             value={description}
             onChange={(e) => onDescriptionChange(e.target.value)}
             disabled={disabled || isSubmitting}
           />
-        </div>
+          <p className="cg-desc-hint">
+            Any brand, weight, pack size, or material entered here is merged cleanly with OCR and vision facts.
+          </p>
+        </section>
       </div>
 
       {validationError && (
-        <p className="inline-error" role="alert">
-          {validationError}
-        </p>
+        <div className="error-banner cg-upload-alert" role="alert">
+          <span className="error-text">{validationError}</span>
+        </div>
       )}
 
-      <div className="form-actions form-actions-between">
-        {onToggleForceDrift && (
-          <label className="drift-toggle-label" title="Demonstrate fidelity gate catching shape/colour drift with 2 retries">
+      <div className="cg-panel cg-submit-bar">
+        {onToggleForceDrift ? (
+          <label
+            className="drift-toggle-label cg-drift-check"
+            title="Demonstrate fidelity gate catching shape/colour drift with 2 retries"
+          >
             <input
               type="checkbox"
               checked={forceDriftTest}
@@ -175,9 +254,13 @@ export default function ListingUploadForm({
             />
             <span>Demo: Force-drift fidelity test mode</span>
           </label>
+        ) : (
+          <span />
         )}
-        <button type="submit" className="btn btn-primary" disabled={!canSubmit}>
-          {isSubmitting ? "Creating listing..." : "Create"}
+
+        <button type="submit" className="btn btn-primary cg-create-btn" disabled={!canSubmit}>
+          <Sparkles size={15} aria-hidden="true" />
+          <span>{isSubmitting ? "Creating listing..." : "Create"}</span>
         </button>
       </div>
     </form>
